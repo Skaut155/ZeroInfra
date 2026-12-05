@@ -1,0 +1,38 @@
+# Monitoring stack: EMQX -> mqtt2prometheus -> Prometheus -> Grafana
+#
+# Deploy / update everything with:
+#   kubectl apply -k .
+#
+# Not managed here (already installed separately):
+#   - EMQX (emqx-operator, see emqx/)           -> namespace default
+#   - Prometheus (helm chart, release "prometheus") -> namespace prometheus
+#
+# ConfigMaps are generated from the files below; their name gets a content
+# hash, so editing a config file and re-applying restarts the affected pod.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - namespace.yaml
+  - mqtt2prometheus/deployment.yaml
+  - mqtt2prometheus/service.yaml
+  - grafana/deployment.yaml
+  - grafana/service.yaml
+
+configMapGenerator:
+  - name: mqtt2prometheus-config
+    namespace: monitoring
+    files:
+      - mqtt2prometheus/config.yaml
+  - name: grafana-datasources
+    namespace: monitoring
+    files:
+      - grafana/provisioning/datasources.yaml
+  - name: grafana-dashboard-providers
+    namespace: monitoring
+    files:
+      - grafana/provisioning/dashboards.yaml
+  - name: grafana-dashboards
+    namespace: monitoring
+    files:
+      - grafana/dashboards/zeroinfra-nodes.json

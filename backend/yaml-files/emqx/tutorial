@@ -1,0 +1,10 @@
+kubectl apply --server-side=true \
+  -f https://github.com/emqx/emqx-operator/releases/latest/download/install.yaml
+
+kubbectl apply -f emqx.yaml
+
+  ~ » kubectl exec -it emqx-core-0 -- emqx ctl admins passwd admin 'MyNewPassword123!'                                                  andrespc@archer
+
+  mosquitto_sub --host nattech.fib.upc.edu --port 40375 --topic test/hello
+
+  mosquitto_pub --host nattech.fib.upc.edu --port 40375 --topic test/hello -m "Hello world!"

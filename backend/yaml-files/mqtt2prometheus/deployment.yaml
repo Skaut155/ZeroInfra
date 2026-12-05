@@ -1,0 +1,87 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mqtt2prometheus
+  namespace: monitoring
+  labels:
+    app: mqtt2prometheus
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: mqtt2prometheus
+  template:
+    metadata:
+      labels:
+        app: mqtt2prometheus
+      # Picked up by the `kubernetes-pods` job of the Prometheus helm chart.
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9641"
+        prometheus.io/path: "/metrics"
+    spec:
+      containers:
+        - name: mqtt2prometheus
+          image: ghcr.io/hikhvar/mqtt2prometheus:v0.1.7
+          imagePullPolicy: IfNotPresent
+          args:
+            - -config
+            - /etc/mqtt2prometheus/config.yaml
+            - -listen-port
+            - "9641"
+            - -log-format
+            - json
+          # EMQX currently accepts anonymous clients. If authentication is
+          # enabled later, create the secret with:
+          #   kubectl -n monitoring create secret generic mqtt-credentials \
+          #     --from-literal=username=... --from-literal=password=...
+          env:
+            - name: MQTT2PROM_MQTT_USER
+              valueFrom:
+                secretKeyRef:
+                  name: mqtt-credentials
+                  key: username
+                  optional: true
+            - name: MQTT2PROM_MQTT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mqtt-credentials
+                  key: password
+                  optional: true
+          ports:
+            - name: metrics
+              containerPort: 9641
+              protocol: TCP
+          volumeMounts:
+            - name: config
+              mountPath: /etc/mqtt2prometheus
+              readOnly: true
+          readinessProbe:
+            httpGet:
+              path: /metrics
+              port: metrics
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: metrics
+            initialDelaySeconds: 15
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          securityContext:
+            # The image defaults to root; run as the distroless "nonroot" user.
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+      volumes:
+        - name: config
+          configMap:
+            name: mqtt2prometheus-config

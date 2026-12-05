@@ -1,0 +1,69 @@
+# mqtt2prometheus configuration.
+#
+# Contract with the mesh nodes (gateway):
+#   Topic:   zeroinfra/nodes/<node_id>/metrics
+#   Payload: JSON, published every 5 minutes, values cover the last 5 minutes:
+#     {
+#       "messages_received": 12,
+#       "messages_sent": 7,
+#       "unique_users": 3,
+#       "alerts_sent": 0,
+#       "alerts_received": 1,
+#       "gps": { "latitude": 41.3888, "longitude": 2.1130, "altitude": 95 }
+#     }
+#
+# <node_id> becomes the `sensor` label of every metric.
+mqtt:
+  server: tcp://emqx-listeners.default.svc.cluster.local:1883
+  topic_path: zeroinfra/nodes/+/metrics
+  device_id_regex: "zeroinfra/nodes/(?P<deviceid>[^/]+)/metrics"
+  qos: 1
+
+cache:
+  # Nodes report every 5 min: drop a node's metrics after 3 missed reports,
+  # so offline nodes disappear from Grafana.
+  timeout: 15m
+
+json_parsing:
+  separator: .
+
+metrics:
+  - prom_name: zeroinfra_node_messages_received
+    mqtt_name: messages_received
+    help: Messages received by the node in the last 5 minutes
+    type: gauge
+
+  - prom_name: zeroinfra_node_messages_sent
+    mqtt_name: messages_sent
+    help: Messages sent by the node in the last 5 minutes
+    type: gauge
+
+  - prom_name: zeroinfra_node_unique_users
+    mqtt_name: unique_users
+    help: Unique users connected to the node in the last 5 minutes
+    type: gauge
+
+  - prom_name: zeroinfra_node_alerts_sent
+    mqtt_name: alerts_sent
+    help: Alerts (SOS) sent by the node in the last 5 minutes
+    type: gauge
+
+  - prom_name: zeroinfra_node_alerts_received
+    mqtt_name: alerts_received
+    help: Alerts (SOS) received by the node in the last 5 minutes
+    type: gauge
+
+  - prom_name: zeroinfra_node_gps_latitude
+    mqtt_name: gps.latitude
+    help: Node GPS latitude in decimal degrees
+    type: gauge
+
+  - prom_name: zeroinfra_node_gps_longitude
+    mqtt_name: gps.longitude
+    help: Node GPS longitude in decimal degrees
+    type: gauge
+
+  - prom_name: zeroinfra_node_gps_altitude
+    mqtt_name: gps.altitude
+    help: Node GPS altitude in meters
+    type: gauge

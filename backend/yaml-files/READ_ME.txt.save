@@ -1,0 +1,22 @@
+La infraestructura funciona de la siguiente manera, en kubernetes:
+
+Nodes -> EMQX -> mqtt2prometheus -> prometheus -> grafana
+
+1. Tenemos unos nodos que forman parte de una malla descentralizada. Las metricas que envian son:
+Sobre los ultimos 5 minutos:
+Numero de mensajes recibidos
+Numero de mensajes enviados
+Numero de usuarios unicos conectados
+numero de alertas enviadas
+numero de alertas recibidas
+posicion gps del nodo
+
+2. Todas estas metricas seran recibidas por MQTT al broker EMQX
+Este ya está configurado para recibir trafico del exterior.
+Dispone de un servicio en kubernetes "emqx-listeners" en el namespace default.
+
+3. El servicio mqtt2prometheus se encargará de subscribirse a estos canales, y traducirlo a metricas del prometheus.
+
+4. Tienes prometheus instalado con el helm chart. 
+
+5. Grafana no está instalado
