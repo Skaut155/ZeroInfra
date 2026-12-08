@@ -13,6 +13,7 @@ Explica la capa de datos de la app móvil pieza a pieza: qué hace cada una y po
 - Cuatro providers (`ConnectionProvider`, `NodesProvider`, `ChatProvider` y `SosProvider`) exponen ese estado a las cuatro pestañas de la app.
 - Los modelos `MeshMessage`, `MeshNode` y `EmergencyAlert` parten de los que definió la interfaz y se amplían con campos opcionales (sección 3.8).
 - El SOS viaja en EMG1, el formato de alertas del firmware del proyecto, por `PRIVATE_APP` (256) (sección 4).
+- La app envía al backend, por MQTT, las métricas del nodo cada 5 minutos y cada alerta al momento (sección 5).
 
 **Validación:**
 - **Tests:** `flutter analyze` sin errores y 25 tests automáticos que pasan (sección 3.12). Usan un nodo simulado (`FakeTransport`), así que comprueban la lógica del protocolo, pero no el Bluetooth ni el firmware.
@@ -330,7 +331,46 @@ Desde el 23/11 el SOS viaja en **EMG1**, el formato binario del firmware de Cris
 - Si la app se cierra con un SOS activo, se pierde su id y no se puede cancelar desde la app.
 - No se piden las alertas guardadas en el nodo (FETCH) al conectar.
 
-## 5. Limitaciones y pendiente
+## 5. Envío al backend por MQTT
+
+La app envía al broker EMQX del backend (`nattech.fib.upc.edu:40375`), con la conexión a internet del móvil, lo que pasa en el nodo conectado. **La placa no necesita MQTT:** quien calcula y publica es la app. El formato lo fija el backend: mqtt2prometheus convierte cada campo del JSON en una métrica de Prometheus, que Grafana muestra.
+
+### Qué se publica
+
+| Tema | Cuándo | Contenido |
+|---|---|---|
+| `zeroinfra/nodes/<node_id>/metrics` | Cada 5 minutos | Contadores de la ventana: mensajes enviados y recibidos, alertas enviadas y recibidas, nodos oídos (`connected_nodes`), retransmitidos (`messages_relayed`), descartados por cola llena (`tx_dropped`), ocupación del canal (`channel_utilization`) y posición del nodo propio (`gps`). |
+| `zeroinfra/nodes/<node_id>/alerts` | Al momento | Cada alerta EMG1, propia o recibida, y su cancelación: tipo, origen, id, gravedad, posición, si está verificada y hora. |
+
+`<node_id>` es el número del nodo conectado en 8 cifras hexadecimales, sin `!` (`82e09b4e`).
+
+### Ficheros
+
+- `lib/core/constants/backend_config.dart`: broker, puerto, temas e intervalo. Todo se puede cambiar al compilar (`--dart-define`); el usuario y la contraseña **no** se guardan en el repositorio.
+- `lib/data/backend/mqtt_publisher.dart`: interfaz `MqttPublisher` y su implementación con el paquete `mqtt_client`. Es el único fichero que depende de la librería.
+- `lib/data/backend/backend_messages.dart`: construye los dos JSON del contrato.
+- `lib/data/backend/backend_reporter.dart`: escucha la malla, cuenta, publica y encola.
+- `lib/data/radio_stats.dart`: lectura de `LocalStats` del nodo propio.
+- `lib/providers/backend_provider.dart`: estado del envío para la interfaz.
+
+### Decisiones
+
+- **Por qué publica la app y no la placa:** con MQTT en la placa haría falta WiFi (que en las ESP32 apaga el Bluetooth) o cambiar el firmware para generar el JSON. La app ya tiene todos los datos y la conexión a internet del móvil.
+- **Por qué las alertas tienen su propio tema:** en un agregado de 5 minutos, el centro de mando se enteraría de un SOS hasta 5 minutos tarde.
+- **Contadores de mensajes:** se cuenta cada mensaje una sola vez por su id, porque los propios se emiten varias veces (una por cada cambio de estado de entrega). Los SOS no cuentan como mensajes, sino como alertas.
+- **`LocalStats`:** la placa envía contadores acumulados desde que arrancó. La app publica la diferencia con la ventana anterior del mismo nodo. Si la placa se reinicia (el contador baja), se toma el valor nuevo tal cual. La primera ventana tras conectar envía 0.
+- **`connected_nodes`:** nodos de los que se ha oído algún paquete durante la ventana. Sustituye a `unique_users`, que con BLE valdría casi siempre 0 o 1 (una placa solo admite un móvil conectado).
+- **Sin internet:** los mensajes se guardan en una cola de 100 (unas 8 horas de métricas) y se envían en orden al reconectar; si se llena, se descarta el más antiguo. La cola vive en memoria y se pierde al cerrar la app.
+- **Alertas propias:** para publicarlas, `MeshRepository.alerts` emite ahora también el SOS propio y su cancelación. `activeAlerts` sigue siendo solo de otros nodos.
+- **Reconexión:** si no hay red al abrir la app, reintenta cada 30 s; tras un corte, reconecta la propia librería.
+
+### Pendiente
+
+- El `timestamp` en las métricas: lo está mirando el backend. Sin él, una ventana que se envía tarde se registra a la hora de llegada.
+- La altitud: la capa de datos no la guarda, así que `gps` no la incluye.
+- La placa tiene que enviar su telemetría de dispositivo para que haya `LocalStats` (configuración de Cristina).
+
+## 6. Limitaciones y pendiente
 
 - **Prueba con la placa a medias:** la conexión y la descarga de la configuración funcionan; falta comprobar la lista de nodos, los mensajes y la corrección del emparejamiento.
 - **Sin persistencia:** historial y nodos viven en memoria.

@@ -4,6 +4,7 @@ import '../models/emergency_alert.dart';
 import '../models/mesh_channel.dart';
 import '../models/mesh_message.dart';
 import '../models/mesh_node.dart';
+import 'radio_stats.dart';
 
 /// Faltan los permisos del sistema necesarios para usar el Bluetooth.
 ///
@@ -98,13 +99,21 @@ abstract class MeshRepository {
   /// hay un SOS activo.
   Future<MeshMessage> cancelSos();
 
-  // --- Alertas de otros nodos ---
-  /// Emite cada alerta EMG1 de otro nodo al llegar y otra vez, con
-  /// `status` [EmergencyDeliveryStatus.resolved], cuando se cancela. Cada
-  /// alerta (origen + id) llega una sola vez aunque se reciba repetida.
+  // --- Alertas ---
+  /// Emite cada alerta EMG1 al llegar y otra vez, con `status`
+  /// [EmergencyDeliveryStatus.resolved], cuando se cancela. Incluye las
+  /// propias (con [EmergencyAlert.originNode] igual a [myNodeNum]) al
+  /// enviarlas y al cancelarlas. Cada alerta (origen + id) llega una sola
+  /// vez aunque se reciba repetida.
   Stream<EmergencyAlert> get alerts;
   /// Alertas de otros nodos sin cancelar ni caducar, la más reciente última.
   List<EmergencyAlert> get activeAlerts;
+
+  // --- Estadísticas de radio del nodo propio ---
+  /// Última lectura de `LocalStats` del nodo conectado; null si la placa aún
+  /// no la ha enviado. La placa la envía con su telemetría de dispositivo
+  /// (cada `telemetry.device_update_interval`).
+  RadioStats? get radioStats;
 
   Future<void> dispose();
 }

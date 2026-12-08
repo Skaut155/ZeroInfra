@@ -18,6 +18,7 @@ import '../../models/mesh_message.dart';
 import '../../models/mesh_node.dart';
 import '../ble/mesh_transport.dart';
 import '../mesh_repository.dart';
+import '../radio_stats.dart';
 import 'emergency_policy.dart';
 
 /// [MeshRepository] real: habla el protocolo de la Client API de Meshtastic
@@ -30,8 +31,8 @@ class MeshtasticClient implements MeshRepository {
   /// nodo en [connect]; los tests lo acortan.
   MeshtasticClient(
     this._transport, {
-    Duration configTimeout = const Duration(seconds: 30),
-  }) : _configTimeout = configTimeout {
+    this._configTimeout = const Duration(seconds: 30),
+  }) {
     // Se escucha desde el principio: el stream de BLE es broadcast y lo que
     // llega sin oyente se pierde.
     _fromRadioSub = _transport.fromRadioStream.listen(
@@ -79,6 +80,9 @@ class MeshtasticClient implements MeshRepository {
   // SOS propio sin cancelar: su id EMG1 y el nodo que lo emitió. Se
   // conserva al reconectar con el mismo nodo para poder cancelarlo.
   ({int id, int originNode})? _ownSos;
+  // La misma alerta como EmergencyAlert, para emitirla por [alerts].
+  EmergencyAlert? _ownAlert;
+  RadioStats? _radioStats;
   int? _configNonce;
   Completer<void>? _configDone;
 
@@ -118,6 +122,7 @@ class MeshtasticClient implements MeshRepository {
       if (me != null && _nodes.containsKey(me)) _updateNode(me, (node) => node);
       // La descarga vacía los nodos: se vuelven a marcar las emergencias.
       if (_ownSos?.originNode != me) _ownSos = null;
+      if (_ownSos == null) _ownAlert = null;
       if (me != null && _ownSos != null) {
         _updateNode(me, (node) => node.copyWith(isEmergency: true));
       }
@@ -332,7 +337,13 @@ class MeshtasticClient implements MeshRepository {
       );
     }
     // Sin `decoded`: cifrado con una clave que este nodo no tiene.
-    if (!packet.hasDecoded()) return;
+    if (!packet.hasDecoded()) {
+      debugPrint(
+        'Paquete de ${MeshNode.idFromNum(from)} sin descifrar '
+        '(canal o clave distintos)',
+      );
+      return;
+    }
     final data = packet.decoded;
     final port = data.portnum;
 
@@ -355,6 +366,17 @@ class MeshtasticClient implements MeshRepository {
       if (telemetry.hasDeviceMetrics()) {
         final battery = _battery(telemetry.deviceMetrics);
         _updateNode(from, (node) => node.copyWith(batteryLevel: battery));
+      }
+      // LocalStats solo interesa del nodo propio (la placa lo envía con
+      // from = su número, o 0 si lo genera para el móvil).
+      if (telemetry.hasLocalStats() && (from == 0 || from == _myNodeNum)) {
+        final stats = telemetry.localStats;
+        _radioStats = RadioStats(
+          txRelay: stats.numTxRelay,
+          txDropped: stats.numTxDropped,
+          channelUtilization: stats.channelUtilization,
+          receivedAt: DateTime.now(),
+        );
       }
     } else if (port == pb.PortNum.TEXT_MESSAGE_APP) {
       _emitReceived(
@@ -399,13 +421,19 @@ class MeshtasticClient implements MeshRepository {
   Stream<EmergencyAlert> get alerts => _alertsController.stream;
 
   @override
+  RadioStats? get radioStats => _radioStats;
+
+  @override
   List<EmergencyAlert> get activeAlerts => List.unmodifiable(
     _activeAlerts.values.where((alert) => !alert.isExpired),
   );
 
   // Lo que no es un EMG1 válido se descarta sin error.
   void _onEmergency(pb.MeshPacket packet, pb.Data data) {
-    if (packet.from == 0 || packet.from == _myNodeNum) return;
+    if (packet.from == 0 || packet.from == _myNodeNum) {
+      debugPrint('EMG1 recibido de este mismo nodo: descartado (propio)');
+      return;
+    }
     final EmgMessage emg;
     try {
       emg = EmgCodec.decode(data.payload);
@@ -420,7 +448,7 @@ class MeshtasticClient implements MeshRepository {
         _onResolved(packet, emg);
       case EmgKind.receipt || EmgKind.fetch:
         // Los gestiona el propio firmware.
-        break;
+        _traceEmg(packet, emg, 'ignorado (lo gestiona el firmware)');
     }
   }
 
@@ -428,9 +456,15 @@ class MeshtasticClient implements MeshRepository {
     final isReplay = emg.kind == EmgKind.replay;
     // Un ALERT lo emite su origen; un REPLAY lo reenvía otro nodo que lo
     // tenía guardado (respuesta a un FETCH).
-    if (!isReplay && emg.originNode != packet.from) return;
+    if (!isReplay && emg.originNode != packet.from) {
+      _traceEmg(packet, emg, 'descartada (origen distinto del emisor)');
+      return;
+    }
     final key = _alertKey(emg);
-    if (!_markSeen(key)) return;
+    if (!_markSeen(key)) {
+      _traceEmg(packet, emg, 'descartada (repetida)');
+      return;
+    }
 
     final position = EmergencyText.position(emg.text);
     final alert = EmergencyAlert(
@@ -450,8 +484,12 @@ class MeshtasticClient implements MeshRepository {
       // La firma de un REPLAY es la de quien lo reenvía, no la del origen.
       isVerified: !isReplay && packet.xeddsaSigned,
     );
-    if (alert.isExpired) return;
+    if (alert.isExpired) {
+      _traceEmg(packet, emg, 'descartada (caducada)');
+      return;
+    }
 
+    _traceEmg(packet, emg, 'aceptada');
     _activeAlerts[key] = alert;
     _markEmergency(alert);
     _emitAlert(alert);
@@ -469,12 +507,19 @@ class MeshtasticClient implements MeshRepository {
   }
 
   void _onResolved(pb.MeshPacket packet, EmgMessage emg) {
-    if (emg.originNode != packet.from) return;
+    if (emg.originNode != packet.from) {
+      _traceEmg(packet, emg, 'descartado (origen distinto del emisor)');
+      return;
+    }
     final key = _alertKey(emg);
     // Si llega antes que su ALERT, el ALERT se descartará después.
     _markSeen(key);
     final alert = _activeAlerts.remove(key);
-    if (alert == null) return;
+    if (alert == null) {
+      _traceEmg(packet, emg, 'sin alerta activa (desconocida o ya cancelada)');
+      return;
+    }
+    _traceEmg(packet, emg, 'alerta cancelada');
 
     alert.status = EmergencyDeliveryStatus.resolved;
     final origin = alert.originNode;
@@ -507,6 +552,17 @@ class MeshtasticClient implements MeshRepository {
       _seenAlerts.remove(_seenAlerts.first);
     }
     return true;
+  }
+
+  // Traza de diagnóstico de un EMG1 recibido; solo sale en la consola de
+  // depuración (flutter run).
+  void _traceEmg(pb.MeshPacket packet, EmgMessage emg, String result) {
+    debugPrint(
+      'EMG1 recibido: from=${MeshNode.idFromNum(packet.from)} '
+      'origin=${MeshNode.idFromNum(emg.originNode)} kind=${emg.kind.name} '
+      'id=0x${emg.id.toRadixString(16)} firmado=${packet.xeddsaSigned} '
+      '→ $result',
+    );
   }
 
   // Misma clave que EmergencyAlert.compositeKey.
@@ -605,6 +661,24 @@ class MeshtasticClient implements MeshRepository {
     );
     _ownSos = (id: id, originNode: me);
     _updateNode(me, (node) => node.copyWith(isEmergency: true));
+    final ownAlert = EmergencyAlert(
+      id: id,
+      originNode: me,
+      severity: EmergencyPolicy.severity,
+      text: EmergencyPolicy.text,
+      expiresUnix: EmergencyPolicy.expiresUnix,
+      senderNode: me,
+      destinationNode: AppConstants.broadcastAddress,
+      channel: EmergencyPolicy.channel,
+      meshPacketId: message.packetId,
+      receivedAt: DateTime.now(),
+      latitude: fix?.latitude,
+      longitude: fix?.longitude,
+      // Es nuestra: no hay nada que verificar.
+      isVerified: true,
+    );
+    _ownAlert = ownAlert;
+    _emitAlert(ownAlert);
     return message;
   }
 
@@ -629,6 +703,12 @@ class MeshtasticClient implements MeshRepository {
     );
     _ownSos = null;
     _updateNode(me, (node) => node.copyWith(isEmergency: false));
+    final ownAlert = _ownAlert;
+    _ownAlert = null;
+    if (ownAlert != null) {
+      ownAlert.status = EmergencyDeliveryStatus.resolved;
+      _emitAlert(ownAlert);
+    }
     return message;
   }
 
@@ -637,8 +717,14 @@ class MeshtasticClient implements MeshRepository {
     EmgMessage emg, {
     required String content,
   }) {
+    final payload = EmgCodec.encode(emg);
+    debugPrint(
+      'EMG1 enviado: kind=${emg.kind.name} '
+      'origin=${MeshNode.idFromNum(emg.originNode)} '
+      'id=0x${emg.id.toRadixString(16)} bytes=${payload.length}',
+    );
     return _send(
-      payload: EmgCodec.encode(emg),
+      payload: payload,
       content: content,
       portNum: EmergencyPolicy.portNum,
       channel: EmergencyPolicy.channel,

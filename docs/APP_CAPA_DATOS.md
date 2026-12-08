@@ -358,7 +358,33 @@ Además:
 
 El SOS llega por el **puerto 256 (`PRIVATE_APP`)** con la cabecera EMG1 de 20 bytes. Si el backend solo procesa mensajes de texto, no verá los SOS.
 
-## 8. Limitaciones conocidas y pendiente
+## 8. Envío al backend (`BackendProvider`)
+
+La app publica en el broker MQTT del backend las métricas del nodo cada 5 minutos y cada alerta al momento. Los detalles están en la sección 5 de [`CAMBIOS_CAPA_DATOS.md`](CAMBIOS_CAPA_DATOS.md). Para la interfaz, `BackendProvider` expone:
+
+| Getter | Tipo | Qué es |
+|---|---|---|
+| `isEnabled` | `bool` | false si la app se compiló con `--dart-define=MQTT_ENABLED=false`. |
+| `isConnected` | `bool` | Hay conexión con el broker. |
+| `pending` | `int` | Mensajes guardados a la espera de conexión. |
+| `lastPublishedAt` | `DateTime?` | Último envío al backend; null si aún ninguno. |
+
+```dart
+final backend = context.watch<BackendProvider>();
+Text(!backend.isEnabled
+    ? 'Backend desactivado'
+    : backend.isConnected
+        ? 'Enviando al centro de mando'
+        : 'Sin internet · ${backend.pending} pendientes');
+```
+
+Para compilar con las credenciales del broker:
+
+```bash
+flutter run --dart-define=MQTT_USER=… --dart-define=MQTT_PASSWORD=…
+```
+
+## 9. Limitaciones conocidas y pendiente
 
 - **SOS:** si se cierra la app con un SOS activo, se pierde su id y ya no se puede cancelar desde la app. No se piden las alertas guardadas en el nodo (FETCH).
 - **Sin persistencia:** el historial del chat y la lista de nodos viven en memoria; se pierden al cerrar la app. Al volver a conectar, la lista de nodos se sustituye por la que envía el nodo.
@@ -369,7 +395,7 @@ El SOS llega por el **puerto 256 (`PRIVATE_APP`)** con la cabecera EMG1 de 20 by
 - **iOS** sin probar.
 - Todo este código se ha escrito **sin poder compilarlo ni probarlo con hardware**.
 
-## 9. Tests
+## 10. Tests
 
 ```bash
 cd app
@@ -379,6 +405,7 @@ flutter test
 | Fichero | Qué cubre |
 |---|---|
 | `test/data/meshtastic_client_test.dart` | `MeshtasticClient` contra un transporte de mentira: descarga de configuración (nodos, posición, batería, canales, canal deshabilitado oculto); fallo por `TimeoutException` si el nodo no completa la configuración; recepción de un texto (estado `ack`); `sendText` (paquete con `want_ack`, `hop_limit` del nodo, id casado con el acuse, estados `queued` → `transmitted` → `ack`); error de routing → `failed`; SOS en EMG1 (ALERT con posición, RESOLVED con el mismo id, SOS activo tras reconectar); alertas recibidas (ALERT, RESOLVED, origen falso, repetidas, caducadas, datos que no son EMG1, sin firma y REPLAY); envío sin conexión (`StateError`); pérdida del enlace. |
+| `test/data/backend_reporter_test.dart` | `BackendReporter` con un repositorio y un publicador falsos: JSON de métricas según el contrato, alertas al momento, `LocalStats` como diferencia entre ventanas (y reinicio de la placa), cola sin broker con orden y descarte del más antiguo. |
 | `test/data/emergency_policy_test.dart` | `EmergencyText`: posición en el texto (escribir y leer, fuera de rango), tamaño dentro de EMG1 y texto legible para el chat. |
 | `test/emergency_codec_test.dart` | Códec EMG1 de Carlos con los vectores del firmware. |
 | `test/widget_test.dart` | La app arranca con `FakeMeshRepository` y muestra las cuatro pestañas. |

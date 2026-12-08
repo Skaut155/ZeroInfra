@@ -476,6 +476,53 @@ void main() {
     await sub.cancel();
   });
 
+  test('el SOS propio y su cancelación también salen por alerts', () async {
+    await client.connect('nodo');
+    final alerts = <EmergencyAlert>[];
+    final sub = client.alerts.listen(alerts.add);
+
+    await client.sendSos();
+    await client.cancelSos();
+    await settle();
+
+    expect(alerts.map((a) => a.originNode), [_me, _me]);
+    expect(alerts.first.isVerified, isTrue);
+    expect(alerts.last.status, EmergencyDeliveryStatus.resolved);
+    // activeAlerts sigue siendo solo de otros nodos.
+    expect(client.activeAlerts, isEmpty);
+    await sub.cancel();
+  });
+
+  test('el LocalStats del nodo propio llega a radioStats', () async {
+    await client.connect('nodo');
+    expect(client.radioStats, isNull);
+
+    pb.FromRadio stats(int from, int relayed) => pb.FromRadio(
+      packet: pb.MeshPacket(
+        from: from,
+        to: _broadcast,
+        decoded: pb.Data(
+          portnum: pb.PortNum.TELEMETRY_APP,
+          payload: pb.Telemetry(
+            localStats: pb.LocalStats(
+              numTxRelay: relayed,
+              numTxDropped: 1,
+              channelUtilization: 3.5,
+            ),
+          ).writeToBuffer(),
+        ),
+      ),
+    );
+    transport.push(stats(_me, 12));
+    // El de otro nodo no es el nuestro: se ignora.
+    transport.push(stats(_other, 99));
+    await settle();
+
+    expect(client.radioStats?.txRelay, 12);
+    expect(client.radioStats?.txDropped, 1);
+    expect(client.radioStats?.channelUtilization, 3.5);
+  });
+
   test('sin conexión no se puede enviar', () {
     expect(client.sendText('hola'), throwsStateError);
   });
