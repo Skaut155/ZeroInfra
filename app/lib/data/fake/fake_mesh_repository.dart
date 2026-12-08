@@ -10,6 +10,7 @@ import '../../models/mesh_message.dart';
 import '../../models/mesh_node.dart';
 import '../meshtastic/emergency_policy.dart';
 import '../mesh_repository.dart';
+import '../radio_stats.dart';
 
 /// Malla simulada para desarrollar la interfaz sin placa (emulador o
 /// escritorio). Se activa con:  flutter run --dart-define=FAKE_MESH=true
@@ -19,7 +20,8 @@ import '../mesh_repository.dart';
 /// pasan por queued → transmitted (0,3 s) → ack (1,5 s). A los 30 s llega
 /// un SOS verificado del «Repetidor A5», que se cancela 60 s después, y a
 /// los 45 s uno sin verificar del «Nodo sin GPS», que no se cancela. No
-/// limita el tamaño del texto ni simula fallos de entrega. También la usa
+/// limita el tamaño del texto ni simula fallos de entrega. [radioStats]
+/// simula una retransmisión cada 15 s desde la conexión. También la usa
 /// `widget_test.dart`.
 class FakeMeshRepository implements MeshRepository {
   static const int _myNum = 0x0a0b0c01;
@@ -46,6 +48,8 @@ class FakeMeshRepository implements MeshRepository {
   int _nextId = 1;
   bool _disposed = false;
   bool _sosActive = false;
+  EmergencyAlert? _ownAlert;
+  DateTime? _connectedAt;
   final Map<String, EmergencyAlert> _activeAlerts = {};
 
   // Ejecuta [action] tras [delay] salvo que se haya desconectado o liberado.
@@ -105,6 +109,7 @@ class FakeMeshRepository implements MeshRepository {
     if (_disposed) return;
 
     final now = DateTime.now();
+    _connectedAt = now;
     _nodes
       ..clear()
       ..addAll({
@@ -336,6 +341,23 @@ class FakeMeshRepository implements MeshRepository {
       isSos: true,
     );
     _setMyEmergency(true);
+    final own = EmergencyAlert(
+      id: _random.nextInt(0x7FFFFFFF) + 1,
+      originNode: _myNum,
+      severity: EmergencyPolicy.severity,
+      text: EmergencyPolicy.text,
+      expiresUnix: EmergencyPolicy.expiresUnix,
+      senderNode: _myNum,
+      destinationNode: 0xFFFFFFFF,
+      channel: EmergencyPolicy.channel,
+      meshPacketId: 0,
+      receivedAt: DateTime.now(),
+      latitude: fix?.latitude,
+      longitude: fix?.longitude,
+      isVerified: true,
+    );
+    _ownAlert = own;
+    _alertsController.add(own);
     return message;
   }
 
@@ -350,6 +372,12 @@ class FakeMeshRepository implements MeshRepository {
       isSos: true,
     );
     _setMyEmergency(false);
+    final own = _ownAlert;
+    _ownAlert = null;
+    if (own != null) {
+      own.status = EmergencyDeliveryStatus.resolved;
+      _alertsController.add(own);
+    }
     return message;
   }
 
@@ -363,6 +391,19 @@ class FakeMeshRepository implements MeshRepository {
 
   @override
   Stream<EmergencyAlert> get alerts => _alertsController.stream;
+
+  @override
+  RadioStats? get radioStats {
+    final since = _connectedAt;
+    if (!_status.isConnected || since == null) return null;
+    final seconds = DateTime.now().difference(since).inSeconds;
+    return RadioStats(
+      txRelay: seconds ~/ 15,
+      txDropped: 0,
+      channelUtilization: 3.5,
+      receivedAt: DateTime.now(),
+    );
+  }
 
   @override
   List<EmergencyAlert> get activeAlerts =>

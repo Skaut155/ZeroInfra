@@ -55,7 +55,7 @@ abstract final class EmergencyText {
         latitude.abs() <= 90 &&
         longitude.abs() <= 180;
     final prefix = validPosition
-        ? '@${latitude!.toStringAsFixed(5)},${longitude!.toStringAsFixed(5)} '
+        ? '@${latitude.toStringAsFixed(5)},${longitude.toStringAsFixed(5)} '
         : '';
     final text = body.trim().isEmpty ? EmergencyPolicy.text : body;
     final full = '$prefix$text';

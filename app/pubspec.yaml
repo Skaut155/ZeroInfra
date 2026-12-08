@@ -60,6 +60,9 @@ dependencies:
   path_provider: ^2.1.4
   http: ^1.2.2
 
+  # Envío de métricas y alertas al broker MQTT del backend
+  mqtt_client: ^10.11.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

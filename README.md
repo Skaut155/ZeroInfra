@@ -1,6 +1,6 @@
 # ZeroInfra: comunicación de emergencia sin infraestructura
 
-ZeroInfra permite que varias personas se comuniquen con el móvil en una zona donde no hay internet ni cobertura móvil, como tras una inundación, un terremoto o un apagón de la red. Cada móvil se conecta por Bluetooth a un pequeño nodo de radio LoRa. Los nodos forman entre sí una red mallada que retransmite los mensajes salto a salto y llega a kilómetros de distancia. Por esa red viajan mensajes de texto, la posición GPS de cada nodo y alertas SOS con prioridad. Cuando algún nodo tiene acceso a internet, hace de gateway y envía el estado de la red a un backend, donde un centro de mando lo ve en Grafana.
+ZeroInfra permite que varias personas se comuniquen con el móvil en una zona donde no hay internet ni cobertura móvil, como tras una inundación, un terremoto o un apagón de la red. Cada móvil se conecta por Bluetooth a un pequeño nodo de radio LoRa. Los nodos forman entre sí una red mallada que retransmite los mensajes salto a salto y llega a kilómetros de distancia. Por esa red viajan mensajes de texto, la posición GPS de cada nodo y alertas SOS con prioridad. Cuando un móvil tiene acceso a internet, la app envía a un backend las métricas de su nodo y las alertas SOS, y un centro de mando las ve en Grafana.
 
 Proyecto de la asignatura PTI (FIB, UPC). Equipo: Cristina Frías, Shiqi Liang, Andrés Pociello y Carlos Sanz.
 
@@ -22,7 +22,7 @@ Construir una infraestructura completa de extremo a extremo, desde la radio hast
 1. Ofrecer un canal alternativo de comunicación de emergencia que funcione sin internet ni cobertura móvil.
 2. Desplegar una red mallada Meshtastic sobre LoRa, con GPS, que alcance largas distancias mediante multi-salto.
 3. Desarrollar una app móvil en Flutter (chat, mapa y SOS) que se conecte por Bluetooth Low Energy (BLE) al nodo.
-4. Construir un backend (MQTT, base de datos y Grafana) para monitorizar el estado y la posición de los nodos.
+4. Construir un backend (MQTT, Prometheus y Grafana) para monitorizar el estado y la posición de los nodos.
 
 ## 3. Arquitectura
 
@@ -36,7 +36,7 @@ El sistema tiene tres capas:
 |---|---|---|
 | **Usuario** | App móvil Flutter | Chat de difusión y mensajes directos, mapa de nodos que funciona sin internet y botón SOS. Habla con su nodo por BLE. |
 | **Red mallada** | Placas LilyGO T-Beam (ESP32 + radio LoRa + GPS) con firmware Meshtastic modificado | Retransmite los paquetes de nodo en nodo, cifrados, hasta su destino. Cada nodo informa de su posición y su batería. |
-| **Centro de mando** | Nodo gateway, broker MQTT, base de datos, API REST y Grafana | El gateway publica por MQTT lo que oye en la malla; el backend lo guarda y lo muestra en un mapa y en métricas. |
+| **Centro de mando** | Broker MQTT (EMQX), mqtt2prometheus, Prometheus y Grafana | La app de cada móvil con internet publica por MQTT las métricas de su nodo y las alertas; el backend las guarda y las muestra en un mapa y en métricas. |
 
 ### Cómo viaja un mensaje
 
@@ -44,7 +44,7 @@ El sistema tiene tres capas:
 2. El nodo lo cifra con la clave del canal y lo emite por LoRa (868 MHz, banda libre en Europa).
 3. Cada nodo que lo oye y no lo ha visto antes lo retransmite, restando un salto. El límite de saltos evita que circule para siempre, y la detección de duplicados evita retransmitirlo dos veces.
 4. El nodo destino lo entrega a su móvil por BLE. Con los acuses de Meshtastic, el remitente ve si el mensaje ha salido de su nodo y si alguien lo ha recibido.
-5. Si el gateway lo oye, lo publica por MQTT y el backend lo registra.
+5. Si el móvil del remitente o del destinatario tiene internet, la app cuenta el mensaje en las métricas que publica por MQTT cada 5 minutos. Un SOS lo publica al momento.
 
 ### Cómo viaja un SOS
 
@@ -92,15 +92,14 @@ vistas ─→ providers ─→ MeshRepository ─┬─ MeshtasticClient ─→ 
 - **Providers** (`provider`): el estado de cada pestaña.
 - **Código Protobuf:** generado a partir de los `.proto` oficiales de Meshtastic, que se guardan una sola vez en `protos/`.
 
-La app tiene **25 tests automáticos** que se ejecutan sin Bluetooth ni placa. Los de la capa de datos usan un nodo simulado a nivel de bytes y cubren la conexión, los mensajes, los acuses, los errores y el SOS. Los del códec EMG1 usan los mismos vectores binarios que la herramienta de pruebas del firmware.
+La app tiene **36 tests automáticos** que se ejecutan sin Bluetooth, placa ni red. Los de la capa de datos usan un nodo simulado a nivel de bytes y cubren la conexión, los mensajes, los acuses, los errores y el SOS. Los del envío al backend usan un broker simulado. Los del códec EMG1 usan los mismos vectores binarios que la herramienta de pruebas del firmware.
 
 ### 4.3 Backend (`backend/`)
 
-Recibe por MQTT lo que publica el gateway, lo guarda y lo muestra:
+Recibe por MQTT lo que publica la app (las métricas de su nodo cada 5 minutos y cada alerta al momento), lo guarda y lo muestra:
 
-- **Mosquitto:** el broker MQTT.
-- **Base de datos:** guarda el historial de posiciones y el estado de los nodos.
-- **API REST:** por ejemplo, `/health` y `/location`.
+- **EMQX:** el broker MQTT (`nattech.fib.upc.edu:40375`), con los temas `zeroinfra/nodes/<node_id>/metrics` y `zeroinfra/nodes/<node_id>/alerts`.
+- **mqtt2prometheus y Prometheus:** convierten cada campo del JSON en una métrica y guardan su historial.
 - **Grafana:** mapa de nodos y métricas.
 
 Se despliega en contenedores sobre un clúster Kubernetes (k3s) en máquinas de la FIB; está en desarrollo ([`docs/BACKEND.md`](docs/BACKEND.md)).
@@ -116,7 +115,7 @@ Se despliega en contenedores sobre un clúster Kubernetes (k3s) en máquinas de 
 | **Prioridad solo con firma verificada** | Si cualquiera pudiera marcar un paquete como alerta, podría colarse en todas las colas. Exigir la firma XEdDSA que ya verifica Meshtastic limita ese abuso sin criptografía propia. |
 | **Flutter** | Un solo código para Android e iOS. |
 | **Capa de datos con contrato e implementación simulada** | El equipo puede desarrollar la interfaz y probar la lógica sin depender de que haya placas disponibles. |
-| **MQTT** entre gateway y backend | Publicación/suscripción ligera, pensada para dispositivos limitados y redes poco fiables, y soportada de serie por Meshtastic. |
+| **MQTT** entre la app y el backend | Publicación/suscripción ligera, pensada para dispositivos limitados y redes poco fiables. Publica la app, que ya tiene todos los datos y la conexión del móvil, y no la placa: así el nodo no necesita WiFi (en el ESP32 desactiva el Bluetooth) ni cambios en el firmware. |
 | **Monorepo** con una sola copia de los `.proto` | La app y el backend usan exactamente la misma definición de los mensajes, fijada a la versión del firmware de las placas. |
 
 ## 6. Qué aporta el proyecto
@@ -131,7 +130,7 @@ Se despliega en contenedores sobre un clúster Kubernetes (k3s) en máquinas de 
 ```text
 ZeroInfra/
 ├── app/        # App móvil Flutter
-├── backend/    # Infraestructura del backend: Terraform, Kubernetes, Mosquitto, base de datos, API REST y Grafana
+├── backend/    # Infraestructura del backend: Terraform, Kubernetes, EMQX, mqtt2prometheus, Prometheus y Grafana
 ├── hardware/   # Firmware modificado (submódulo), parches, herramientas de prueba y manuales de flasheo
 ├── protos/     # Definiciones Protobuf de Meshtastic
 ├── tool/       # Scripts de apoyo (generación de código a partir de los .proto)
@@ -142,7 +141,7 @@ ZeroInfra/
 | Directorio | Contenido | Responsable |
 |---|---|---|
 | `app/` | App móvil: interfaz (chat, mapa, SOS) y capa de datos (BLE, protocolo Meshtastic, providers). | Carlos (interfaz) y Shiqi (conexión BLE, protocolo y capa de datos) |
-| `backend/` | Servicios que reciben los datos del gateway por MQTT, los almacenan y los muestran en Grafana. | Andrés |
+| `backend/` | Servicios que reciben los datos de la app por MQTT, los almacenan y los muestran en Grafana. | Andrés |
 | `hardware/` | Firmware de las placas T-Beam y del gateway, parches de emergencia, pruebas y manuales. | Cristina |
 | `protos/` | Copia única de los `.proto` de Meshtastic, que usan la app y el backend. | Shiqi y Andrés, con la versión de firmware que indica Cristina |
 | `tool/` | Scripts que regeneran el código a partir de los `.proto`. | Shiqi y Andrés |
@@ -178,6 +177,7 @@ ZeroInfra/
 - **App:**
     - sin reconexión automática por Bluetooth;
     - el historial de mensajes vive en memoria;
+    - sin internet, guarda en memoria hasta 100 envíos al backend, que se pierden si se cierra la app;
     - si se cierra con un SOS activo, ya no puede cancelarlo;
     - iOS sin probar.
 - **Precisión de la posición:** depende de la configuración de cada canal de Meshtastic, que por defecto la reduce a propósito.
