@@ -31,10 +31,8 @@ spec:
             - "9641"
             - -log-format
             - json
-          # EMQX currently accepts anonymous clients. If authentication is
-          # enabled later, create the secret with:
-          #   kubectl -n monitoring create secret generic mqtt-credentials \
-          #     --from-literal=username=... --from-literal=password=...
+          # MQTT login. The mqtt-credentials secret is created by
+          # emqx/create-secrets.sh; EMQX refuses clients without credentials.
           env:
             - name: MQTT2PROM_MQTT_USER
               valueFrom:

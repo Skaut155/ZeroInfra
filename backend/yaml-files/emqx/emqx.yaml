@@ -2,9 +2,55 @@ apiVersion: apps.emqx.io/v3beta1
 kind: EMQX
 metadata:
   name: emqx
+  namespace: default
 spec:
   image: emqx/emqx:6.3.3
   config:
     roots:
       license:
         key: "evaluation"
+
+      # Every MQTT client must log in with a username/password stored in
+      # EMQX's built-in user database. The users are imported at startup from
+      # the emqx-mqtt-users secret (created by create-secrets.sh).
+      # NOTE: the import only ADDS users that don't exist yet. Changing a
+      # password in the secret does not update an existing user: change it in
+      # the EMQX dashboard (Access Control > Authentication > Users).
+      authentication:
+        - mechanism: password_based
+          backend: built_in_database
+          user_id_type: username
+          password_hash_algorithm:
+            name: sha256
+            salt_position: suffix
+          bootstrap_type: plain
+          bootstrap_file: /etc/zeroinfra/auth/users.csv
+
+      # Per-user topic permissions, from the emqx-acl configmap (acl.yaml).
+      authorization:
+        no_match: deny
+        deny_action: ignore
+        sources:
+          - type: file
+            enable: true
+            path: /etc/zeroinfra/acl/acl.conf
+
+  coreTemplate:
+    spec:
+      extraVolumes:
+        - name: mqtt-users
+          secret:
+            secretName: emqx-mqtt-users
+            items:
+              - key: users.csv
+                path: users.csv
+        - name: mqtt-acl
+          configMap:
+            name: emqx-acl
+      extraVolumeMounts:
+        - name: mqtt-users
+          mountPath: /etc/zeroinfra/auth
+          readOnly: true
+        - name: mqtt-acl
+          mountPath: /etc/zeroinfra/acl
+          readOnly: true

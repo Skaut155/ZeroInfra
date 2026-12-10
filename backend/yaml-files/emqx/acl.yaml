@@ -1,0 +1,19 @@
+# MQTT authorization rules (EMQX file ACL), mounted into the EMQX pod at
+# /etc/zeroinfra/acl/acl.conf (see emqx.yaml). Rules are evaluated top-down;
+# the first match wins. Anything not explicitly allowed is denied, and denied
+# publishes are dropped silently (deny_action = ignore).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: emqx-acl
+  namespace: default
+data:
+  acl.conf: |
+    %% Mesh gateways (and the simulator): may only publish node reports.
+    {allow, {username, "gateway"}, publish, ["zeroinfra/nodes/+/metrics"]}.
+
+    %% mqtt2prometheus: may only read node reports.
+    {allow, {username, "mqtt2prometheus"}, subscribe, ["zeroinfra/nodes/+/metrics"]}.
+
+    %% Everything else is denied.
+    {deny, all}.
