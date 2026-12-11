@@ -17,6 +17,7 @@ import '../../models/mesh_channel.dart';
 import '../../models/mesh_message.dart';
 import '../../models/mesh_node.dart';
 import '../ble/mesh_transport.dart';
+import '../location/phone_location.dart';
 import '../mesh_repository.dart';
 import '../radio_stats.dart';
 import 'emergency_policy.dart';
@@ -29,10 +30,17 @@ import 'emergency_policy.dart';
 class MeshtasticClient implements MeshRepository {
   /// [configTimeout] es el tiempo máximo para recibir la configuración del
   /// nodo en [connect]; los tests lo acortan.
+  ///
+  /// Con [phoneLocation], mientras hay conexión se lee el GPS del móvil cada
+  /// [phoneFixInterval] y se envía a la placa (ver [refreshPhonePosition]).
+  /// [clock] solo lo cambian los tests.
   MeshtasticClient(
     this._transport, {
     this._configTimeout = const Duration(seconds: 30),
-  }) {
+    this._phoneLocation,
+    this._phoneFixInterval = defaultPhoneFixInterval,
+    DateTime Function()? clock,
+  }) : _now = clock ?? DateTime.now {
     // Se escucha desde el principio: el stream de BLE es broadcast y lo que
     // llega sin oyente se pierde.
     _fromRadioSub = _transport.fromRadioStream.listen(
@@ -47,6 +55,7 @@ class MeshtasticClient implements MeshRepository {
   /// Se usa si el nodo no informa de su hop_limit. Un paquete con hop_limit 0
   /// solo llega a los vecinos directos, así que nunca se envía sin fijarlo.
   static const int defaultHopLimit = 3;
+
   /// Tamaño máximo del texto en bytes UTF-8 (233 en Meshtastic).
   static final int maxPayloadBytes = pb.Constants.DATA_PAYLOAD_LEN.value;
   // Límite de mensajes a la espera de acuse; se descarta el más antiguo.
@@ -54,8 +63,22 @@ class MeshtasticClient implements MeshRepository {
   // Límite de alertas recordadas para descartar las repetidas.
   static const int _maxSeenAlerts = 200;
 
+  /// Cada cuánto se lee el GPS del móvil y se envía a la placa.
+  static const Duration defaultPhoneFixInterval = Duration(minutes: 5);
+
+  /// Vigencia de la posición del móvil: dos envíos más margen, para que un
+  /// envío perdido no la haga caducar. Debe coincidir con
+  /// `kPhonePositionTtlMs` del parche del firmware.
+  static const Duration phoneFixTtl = Duration(minutes: 11);
+  // Espera máxima del GPS del móvil en la lectura periódica y en la del SOS.
+  static const Duration _phoneFixTimeLimit = Duration(seconds: 20);
+  static const Duration _sosFixTimeLimit = Duration(seconds: 5);
+
   final MeshTransport _transport;
   final Duration _configTimeout;
+  final PhoneLocationSource? _phoneLocation;
+  final Duration _phoneFixInterval;
+  final DateTime Function() _now;
   final Random _random = Random();
   late final StreamSubscription<List<int>> _fromRadioSub;
   late final StreamSubscription<bool> _linkSub;
@@ -85,6 +108,12 @@ class MeshtasticClient implements MeshRepository {
   RadioStats? _radioStats;
   int? _configNonce;
   Completer<void>? _configDone;
+  // Posición del móvil: lectura periódica, lectura en curso y último fix
+  // aceptado (con la hora a la que se aceptó).
+  Timer? _phoneTimer;
+  Future<void>? _phoneRefresh;
+  PhoneFix? _phoneFix;
+  DateTime? _phoneFixAt;
 
   // --- Conexión ---
 
@@ -129,9 +158,15 @@ class MeshtasticClient implements MeshRepository {
       for (final alert in _activeAlerts.values) {
         _markEmergency(alert);
       }
+      // Si la posición del móvil sigue vigente, vuelve a ser la propia.
+      final phoneFix = _phoneFix;
+      if (me != null && phoneFix != null && _phoneFixFresh) {
+        _updateNode(me, (node) => _withPhoneFix(node, phoneFix));
+      }
       // Durante la descarga no se publican las listas; se publican una vez.
       _publishNodes();
       _publishChannels();
+      _startPhoneUpdates();
     } catch (_) {
       try {
         await _transport.disconnect();
@@ -195,6 +230,8 @@ class MeshtasticClient implements MeshRepository {
       }
     }
     _pendingAcks.clear();
+    _phoneTimer?.cancel();
+    _phoneTimer = null;
     _myNodeNum = null;
     _setStatus(ConnectionStatus.disconnected);
   }
@@ -292,7 +329,8 @@ class MeshtasticClient implements MeshRepository {
     final metrics = info.hasDeviceMetrics() ? info.deviceMetrics : null;
     _updateNode(
       info.num,
-      (node) => _withPosition(
+      (node) => _withBoardPosition(
+        info.num,
         node.copyWith(
           name: _nonEmpty(user?.longName),
           shortName: _nonEmpty(user?.shortName),
@@ -351,7 +389,7 @@ class MeshtasticClient implements MeshRepository {
       _onRouting(packet, data);
     } else if (port == pb.PortNum.POSITION_APP) {
       final position = pb.Position.fromBuffer(data.payload);
-      _updateNode(from, (node) => _withPosition(node, position));
+      _updateNode(from, (node) => _withBoardPosition(from, node, position));
     } else if (port == pb.PortNum.NODEINFO_APP) {
       final user = pb.User.fromBuffer(data.payload);
       _updateNode(
@@ -379,10 +417,7 @@ class MeshtasticClient implements MeshRepository {
         );
       }
     } else if (port == pb.PortNum.TEXT_MESSAGE_APP) {
-      _emitReceived(
-        packet,
-        utf8.decode(data.payload, allowMalformed: true),
-      );
+      _emitReceived(packet, utf8.decode(data.payload, allowMalformed: true));
     } else if (port == EmergencyPolicy.portNum) {
       _onEmergency(packet, data);
     }
@@ -590,6 +625,17 @@ class MeshtasticClient implements MeshRepository {
     }
   }
 
+  // Posición que llega de la malla. La del nodo propio se ignora mientras
+  // la del móvil esté vigente: manda el móvil y la placa es el respaldo.
+  MeshNode _withBoardPosition(
+    int nodeNum,
+    MeshNode node,
+    pb.Position? position,
+  ) {
+    if (nodeNum == _myNodeNum && _phoneFixFresh) return node;
+    return _withPosition(node, position);
+  }
+
   static MeshNode _withPosition(MeshNode node, pb.Position? position) {
     // 0,0 significa «sin posición».
     if (position == null ||
@@ -635,6 +681,7 @@ class MeshtasticClient implements MeshRepository {
   @override
   Future<MeshMessage> sendSos() async {
     final me = _connectedNode();
+    await _refreshPositionForSos(me);
     final self = _nodes[me];
     final fix = (self != null && self.hasPosition) ? self : null;
     // Cada SOS lleva un id nuevo: el firmware descarta un (origen, id) que
@@ -734,6 +781,131 @@ class MeshtasticClient implements MeshRepository {
     );
   }
 
+  // --- Posición del móvil ---
+
+  // La posición del móvil se aceptó hace menos de [phoneFixTtl].
+  bool get _phoneFixFresh {
+    final at = _phoneFixAt;
+    return at != null && _now().difference(at) < phoneFixTtl;
+  }
+
+  static MeshNode _withPhoneFix(MeshNode node, PhoneFix fix) =>
+      node.copyWith(latitude: fix.latitude, longitude: fix.longitude);
+
+  void _startPhoneUpdates() {
+    if (_phoneLocation == null) return;
+    _phoneTimer?.cancel();
+    _phoneTimer = Timer.periodic(
+      _phoneFixInterval,
+      (_) => unawaited(refreshPhonePosition()),
+    );
+    unawaited(refreshPhonePosition());
+  }
+
+  /// Lee el GPS del móvil y, si el fix vale ([PhoneFix.isUsableAt]), lo pone
+  /// como posición del nodo propio y lo envía a la placa. Se llama al
+  /// conectar y cada [phoneFixInterval]; sin conexión o sin
+  /// `phoneLocation` no hace nada. Si ya hay una lectura en curso, devuelve
+  /// esa.
+  Future<void> refreshPhonePosition() {
+    return _phoneRefresh ??= _readPhonePosition().whenComplete(
+      () => _phoneRefresh = null,
+    );
+  }
+
+  Future<void> _readPhonePosition() async {
+    final source = _phoneLocation;
+    if (source == null || _status != ConnectionStatus.connected) return;
+    try {
+      await _acceptPhoneFix(
+        await source.currentFix(timeLimit: _phoneFixTimeLimit),
+      );
+    } catch (e) {
+      debugPrint('Lectura del GPS del móvil fallida: $e');
+    }
+  }
+
+  // Antes de un SOS: si el nodo propio no tiene posición, o solo una del
+  // móvil ya caducada, se intenta una lectura puntual del móvil (como mucho
+  // 5 s y sin diálogo de permiso). Si falla, el SOS sale con lo que haya.
+  Future<void> _refreshPositionForSos(int me) async {
+    final source = _phoneLocation;
+    if (source == null) return;
+    final self = _nodes[me];
+    if (self != null && self.hasPosition) {
+      final phoneFix = _phoneFix;
+      final isStalePhoneFix =
+          phoneFix != null &&
+          !_phoneFixFresh &&
+          self.latitude == phoneFix.latitude &&
+          self.longitude == phoneFix.longitude;
+      if (!isStalePhoneFix) return;
+    }
+    try {
+      final fix = await source
+          .currentFix(timeLimit: _sosFixTimeLimit, askPermission: false)
+          .timeout(
+            _sosFixTimeLimit + const Duration(seconds: 1),
+            onTimeout: () => null,
+          );
+      await _acceptPhoneFix(fix);
+    } catch (e) {
+      // El SOS nunca se bloquea por la ubicación.
+      debugPrint('Lectura del GPS del móvil para el SOS fallida: $e');
+    }
+  }
+
+  // Si el fix vale y sigue la conexión: lo guarda, lo pone en el nodo propio
+  // y lo envía a la placa. Un fallo del envío no se propaga: la app sigue
+  // usando la posición del móvil y la placa, su GPS.
+  Future<void> _acceptPhoneFix(PhoneFix? fix) async {
+    final me = _myNodeNum;
+    if (fix == null ||
+        !fix.isUsableAt(_now()) ||
+        me == null ||
+        _status != ConnectionStatus.connected) {
+      return;
+    }
+    _phoneFix = fix;
+    _phoneFixAt = _now();
+    _updateNode(me, (node) => _withPhoneFix(node, fix));
+    try {
+      await _sendPhonePosition(me, fix);
+      debugPrint(
+        'Posición del móvil enviada a la placa: '
+        '${fix.latitude.toStringAsFixed(5)}, '
+        '${fix.longitude.toStringAsFixed(5)} '
+        '(±${fix.accuracyMeters.round()} m)',
+      );
+    } catch (e) {
+      debugPrint('No se pudo enviar la posición del móvil a la placa: $e');
+    }
+  }
+
+  // POSITION_APP dirigido al nodo propio: la placa la guarda como su
+  // posición (sin emitirla en ese momento) y la difunde en su envío
+  // periódico de posición. El parche del firmware evita que su GPS la pise
+  // mientras esté vigente.
+  Future<void> _sendPhonePosition(int me, PhoneFix fix) {
+    final position = pb.Position(
+      latitudeI: (fix.latitude * 1e7).round(),
+      longitudeI: (fix.longitude * 1e7).round(),
+      time: fix.takenAt.millisecondsSinceEpoch ~/ 1000,
+      locationSource: pb.Position_LocSource.LOC_EXTERNAL,
+    );
+    final packet = pb.MeshPacket(
+      to: me,
+      channel: 0,
+      id: _newId(),
+      priority: pb.MeshPacket_Priority.BACKGROUND,
+      decoded: pb.Data(
+        portnum: pb.PortNum.POSITION_APP,
+        payload: position.writeToBuffer(),
+      ),
+    );
+    return _transport.writeToRadio(pb.ToRadio(packet: packet).writeToBuffer());
+  }
+
   // Número del nodo conectado; StateError si no hay conexión completa.
   int _connectedNode() {
     final me = _myNodeNum;
@@ -801,9 +973,7 @@ class MeshtasticClient implements MeshRepository {
     _emitMessage(message);
 
     try {
-      await _transport.writeToRadio(
-        pb.ToRadio(packet: packet).writeToBuffer(),
-      );
+      await _transport.writeToRadio(pb.ToRadio(packet: packet).writeToBuffer());
     } catch (_) {
       _setDeliveryStatus(id, MessageStatus.failed);
       rethrow;
@@ -836,6 +1006,7 @@ class MeshtasticClient implements MeshRepository {
 
   @override
   Future<void> dispose() async {
+    _phoneTimer?.cancel();
     await _fromRadioSub.cancel();
     await _linkSub.cancel();
     await _transport.dispose();

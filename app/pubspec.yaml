@@ -63,6 +63,9 @@ dependencies:
   # Envío de métricas y alertas al broker MQTT del backend
   mqtt_client: ^10.11.0
 
+  # GPS del móvil: su posición se envía a la placa y manda sobre la de su GPS
+  geolocator: ^14.0.2
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

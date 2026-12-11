@@ -13,10 +13,13 @@ class RadioStats {
 
   /// Paquetes de otros nodos que esta placa ha retransmitido.
   final int txRelay;
+
   /// Paquetes descartados porque la cola de transmisión estaba llena.
   final int txDropped;
+
   /// Ocupación del canal LoRa en el último minuto, en %.
   final double channelUtilization;
+
   /// Cuándo llegó la lectura al móvil.
   final DateTime receivedAt;
 }

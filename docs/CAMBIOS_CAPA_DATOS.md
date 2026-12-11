@@ -14,6 +14,7 @@ Explica la capa de datos de la app móvil pieza a pieza: qué hace cada una y po
 - Los modelos `MeshMessage`, `MeshNode` y `EmergencyAlert` parten de los que definió la interfaz y se amplían con campos opcionales (sección 3.8).
 - El SOS viaja en EMG1, el formato de alertas del firmware del proyecto, por `PRIVATE_APP` (256) (sección 4).
 - La app envía al backend, por MQTT, las métricas del nodo cada 5 minutos y cada alerta al momento (sección 5).
+- La posición del GPS del móvil manda sobre la de la placa mientras es reciente; la app la envía a la placa (sección 6).
 
 **Validación:**
 - **Tests:** `flutter analyze` sin errores y 25 tests automáticos que pasan (sección 3.12). Usan un nodo simulado (`FakeTransport`), así que comprueban la lógica del protocolo, pero no el Bluetooth ni el firmware.
@@ -41,6 +42,7 @@ Rutas relativas a `app/`. «Nuevo» incluye los ficheros que en la última versi
 | `lib/data/ble/ble_mesh_transport.dart` | Nuevo | `BleMeshTransport`: adapta `MeshtasticBleService` a `MeshTransport` y pide permisos. |
 | `lib/data/ble/meshtastic_ble_service.dart` | Modificado | Correcciones de conexión y de vaciado de `fromRadio` (sección 3.10). |
 | `lib/data/fake/fake_mesh_repository.dart` | Nuevo | Malla simulada. |
+| `lib/data/location/phone_location.dart` | Nuevo (11/12) | GPS del móvil: lectura, filtro y fuente con `geolocator` (sección 6). |
 | `lib/core/permissions/permission_service.dart` | Modificado | Permisos según plataforma y versión de Android (sección 3.10). |
 | `lib/core/constants/meshtastic_ble.dart` | Modificado | Solo comentarios. |
 | `lib/models/mesh_message.dart`, `mesh_node.dart` | Modificado | Modelos de Carlos ampliados (sección 3.8). |
@@ -383,7 +385,46 @@ La app envía al broker EMQX del backend (`nattech.fib.upc.edu:40375`), con la c
 - La altitud: la capa de datos no la guarda, así que `gps` no la incluye.
 - La placa tiene que enviar su telemetría de dispositivo para que haya `LocalStats` (configuración de Cristina).
 
-## 6. Limitaciones y pendiente
+## 6. Posición del GPS del móvil
+
+**Regla:** manda la posición del móvil mientras sea reciente; si no hay, la del GPS de la placa. Se aplica en la app (mapa, SOS y métricas del backend) y, con el parche del firmware de Cristina, en lo que la placa emite a la malla.
+
+### Cómo funciona
+
+1. Al conectar y cada 5 minutos, `MeshtasticClient` lee el GPS del móvil (`PhoneLocationSource`). El fix solo se acepta con precisión ≤ 50 m, menos de 2 minutos de antigüedad y coordenadas válidas distintas de 0,0 (`PhoneFix.isUsableAt`).
+2. El fix aceptado pasa a ser la posición del nodo propio en la app y se envía a la placa en un `POSITION_APP` dirigido a su propio número (canal 0, sin acuse, prioridad `BACKGROUND`, `location_source = LOC_EXTERNAL`). La placa lo guarda como su posición sin emitirlo en ese momento y lo difunde en su envío periódico (`position.broadcast_secs`).
+3. La posición del móvil está **vigente 11 minutos** (`phoneFixTtl`: dos envíos y margen). Mientras lo está, la app ignora las posiciones del nodo propio que llegan de la placa; el parche del firmware hace lo mismo con su GPS (`kPhonePositionTtlMs`, mismo valor).
+4. Si el móvil deja de enviar (app cerrada o en segundo plano, ubicación apagada, sin permiso, sin fix), la posición caduca y vuelve a mandar el GPS de la placa.
+5. **SOS:** si al pulsarlo el nodo propio no tiene posición, o solo una del móvil ya caducada, se intenta una lectura puntual del móvil (máximo 5 s, sin diálogo de permiso). Si falla, el SOS sale con la posición que haya o sin ella; nunca se bloquea.
+
+El GPS del móvil no necesita internet; sin datos, el primer fix solo tarda más.
+
+### Ficheros
+
+- `lib/data/location/phone_location.dart` (nuevo): `PhoneFix` (lectura y filtro), `PhoneLocationSource` (interfaz) y `GeolocatorPhoneLocation` (implementación con `geolocator`). El permiso de ubicación se pide como mucho una vez por sesión, en la primera lectura tras conectar.
+- `lib/data/meshtastic/meshtastic_client.dart`: lectura periódica, envío a la placa, prioridad sobre la posición de la placa y lectura puntual del SOS. Sin `phoneLocation` (tests antiguos, simulador) se comporta como antes.
+- `lib/providers/app_providers.dart`: crea el cliente con `GeolocatorPhoneLocation`.
+- `pubspec.yaml`: `geolocator`. Los permisos de ubicación ya estaban en `AndroidManifest.xml` e `Info.plist`.
+- Tests: `test/data/phone_location_test.dart` y el grupo «posición del móvil» de `test/data/meshtastic_client_test.dart`.
+
+### Por qué así
+
+- **A la propia placa y no en difusión:** una sola fuente de emisión (la placa), que aplica la precisión del canal y su ritmo de envío. Difundirla desde la app duplicaría el tiempo de radio.
+- **Por qué hace falta el parche del firmware:** en Meshtastic gana la última posición escrita. Con el GPS activado, la placa la sustituye por la suya cuando tiene señal y por 0,0 cuando recibe la hora de los satélites sin fix (`MeshService::onGPSChanged`).
+- **Por qué la app también aplica la regla:** la placa no devuelve al móvil los paquetes que le llegan de él (`RoutingModule.cpp`, `from != 0`); sin la regla en la app, una posición de la placa podría sustituir a la del móvil en el mapa.
+
+### Requisitos en las placas
+
+- `fixed_position` desactivado (`meshtastic --remove-position`): con posición fija la placa ignora la del móvil.
+- `position_precision` del canal 0 mayor que 0 (32 = exacta): con 0 la placa descarta la posición del móvil y no emite ninguna.
+- `position.broadcast_secs 300`, para emitir al mismo ritmo que la app.
+
+### Pendiente
+
+- Probar con la placa y el parche de Cristina (instrucciones en `PARA_CRISTINA_GPS.md`).
+- Con la app en segundo plano Android deja de dar ubicación: entonces manda la placa.
+
+## 7. Limitaciones y pendiente
 
 - **Prueba con la placa a medias:** la conexión y la descarga de la configuración funcionan; falta comprobar la lista de nodos, los mensajes y la corrección del emparejamiento.
 - **Sin persistencia:** historial y nodos viven en memoria.

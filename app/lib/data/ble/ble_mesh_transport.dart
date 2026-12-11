@@ -15,7 +15,7 @@ import 'meshtastic_ble_service.dart';
 /// traduce sus fallos a [MeshPermissionException] y [StateError].
 class BleMeshTransport implements MeshTransport {
   BleMeshTransport([MeshtasticBleService? service])
-      : _service = service ?? MeshtasticBleService();
+    : _service = service ?? MeshtasticBleService();
 
   final MeshtasticBleService _service;
   // Dispositivos vistos en el escaneo, por id, para conectar sin buscarlos.
@@ -86,9 +86,11 @@ class BleMeshTransport implements MeshTransport {
 
   @override
   Stream<bool> get linkState => _service.connectionStateStream
-      .where((s) =>
-          s == BluetoothConnectionState.connected ||
-          s == BluetoothConnectionState.disconnected)
+      .where(
+        (s) =>
+            s == BluetoothConnectionState.connected ||
+            s == BluetoothConnectionState.disconnected,
+      )
       .map((s) => s == BluetoothConnectionState.connected);
 
   @override

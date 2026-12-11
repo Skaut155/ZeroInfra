@@ -26,7 +26,7 @@ class PermissionService {
 
   /// Lista de permisos que exige este móvil para usar BLE.
   ///
-  /// - **Android 12 o superior:** escaneo y conexión Bluetooth. 
+  /// - **Android 12 o superior:** escaneo y conexión Bluetooth.
   /// - **Android 11 o inferior:** solo la ubicación (sin ella el escaneo BLE
   ///   no devuelve resultados). Los permisos Bluetooth antiguos se conceden
   ///   al instalar y no se piden en ejecución.

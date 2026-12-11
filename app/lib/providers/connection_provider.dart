@@ -1,7 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:permission_handler/permission_handler.dart' show openAppSettings;
+import 'package:permission_handler/permission_handler.dart'
+    show openAppSettings;
 
 import '../data/mesh_repository.dart';
 import '../models/connection_status.dart';
@@ -43,14 +44,19 @@ class ConnectionProvider extends ChangeNotifier {
 
   ConnectionStatus get status => _status;
   bool get isConnected => _status.isConnected;
+
   /// true mientras hay un escaneo en marcha.
   bool get isScanning => _isScanning;
+
   /// Nodos encontrados en el último escaneo.
   List<DiscoveredDevice> get devices => _devices;
+
   /// Dispositivo conectado; null si no hay conexión.
   DiscoveredDevice? get connectedDevice => _connectedDevice;
+
   /// Motivo del último fallo, para mostrarlo; null si la última acción fue bien.
   String? get errorMessage => _errorMessage;
+
   /// true: el permiso está denegado de forma permanente; ofrecer [openSettings].
   bool get needsSettings => _needsSettings;
 

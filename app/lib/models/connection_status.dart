@@ -6,10 +6,13 @@
 enum ConnectionStatus {
   /// Sin enlace con ningún nodo. No se puede enviar nada.
   disconnected,
+
   /// Estableciendo el enlace BLE.
   connecting,
+
   /// Enlace BLE listo; descargando configuración, canales y nodos del nodo.
   configuring,
+
   /// Configuración descargada: se pueden enviar mensajes y SOS.
   connected;
 

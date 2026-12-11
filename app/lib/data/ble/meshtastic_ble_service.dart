@@ -2,9 +2,11 @@
 // Guía: https://meshtastic.org/docs/development/device/client-api/
 
 import 'dart:async';
+
 import 'package:flutter/foundation.dart'
     show TargetPlatform, debugPrint, defaultTargetPlatform, kIsWeb;
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
+
 import '../../core/constants/meshtastic_ble.dart';
 
 /// Servicio de bajo nivel para hablar con un nodo Meshtastic por BLE.
@@ -69,7 +71,7 @@ class MeshtasticBleService {
   // Pipe por la que se añaden los bytes que llegan desde fromRadio (punto de
   // entrada de los datos a procesar). Únicamente este servicio añade datos.
   // Es `.broadcast()` para que varios puntos de la app puedan ESCUCHAR a la
-  // vez. Lo que se emita cuando no hay ningún oyente se pierde, así que 
+  // vez. Lo que se emita cuando no hay ningún oyente se pierde, así que
   // hay que suscribirse antes de conectar.
   final _fromRadioController = StreamController<List<int>>.broadcast();
 
@@ -256,7 +258,7 @@ class MeshtasticBleService {
       final fromNumSub = fromNum.onValueReceived.listen((_) {
         drainFromRadio();
       });
-     
+
       device.cancelWhenDisconnected(fromNumSub);
 
       // Si el nodo se ha desconectado durante la preparación, no dar la
@@ -497,7 +499,8 @@ class MeshtasticBleService {
   /// [fromRadioStream].
   Future<void> drainFromRadio() async {
     if (_isReading) {
-      _drainAgain = true; // llegó un aviso mientras leíamos: repetir al terminar
+      _drainAgain =
+          true; // llegó un aviso mientras leíamos: repetir al terminar
       return;
     }
     _isReading = true;

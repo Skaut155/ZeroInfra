@@ -35,21 +35,24 @@ class ChatProvider extends ChangeNotifier {
 
   /// Todos los mensajes, de difusión y directos, por orden de llegada.
   List<MeshMessage> get messages => List.unmodifiable(_messages);
+
   /// Canales del nodo conectado, para elegir por dónde difundir.
   List<MeshChannel> get channels => _channels;
+
   /// Motivo del último envío fallido; se borra al intentar otro envío.
   String? get errorMessage => _errorMessage;
 
   /// Mensajes de difusión del canal [channel], en orden de llegada.
-  List<MeshMessage> broadcastMessages(int channel) => _messages
-      .where((m) => !m.isDirect && m.channel == channel)
-      .toList();
+  List<MeshMessage> broadcastMessages(int channel) =>
+      _messages.where((m) => !m.isDirect && m.channel == channel).toList();
 
   /// Conversación directa con el nodo [nodeNum] (en los dos sentidos).
   List<MeshMessage> directMessages(int nodeNum) => _messages
-      .where((m) =>
-          m.isDirect &&
-          (m.isMe ? m.recipientNum == nodeNum : m.senderNum == nodeNum))
+      .where(
+        (m) =>
+            m.isDirect &&
+            (m.isMe ? m.recipientNum == nodeNum : m.senderNum == nodeNum),
+      )
       .toList();
 
   /// [toNode] null = difusión por [channel]. Devuelve false si falla; el

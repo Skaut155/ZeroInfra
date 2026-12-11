@@ -47,16 +47,21 @@ class SosProvider extends ChangeNotifier {
 
   /// true mientras este nodo tiene un SOS emitido y sin cancelar.
   bool get isActive => _me?.isEmergency ?? false;
+
   /// true mientras se escribe el SOS en el nodo; evita envíos dobles.
   bool get isSending => _isSending;
+
   /// Posición del nodo conectado (la que viaja en el SOS); null sin GPS.
   double? get latitude => hasPosition ? _me?.latitude : null;
   double? get longitude => hasPosition ? _me?.longitude : null;
   bool get hasPosition => _me?.hasPosition ?? false;
+
   /// Último SOS o cancelación enviado, con su estado de entrega.
   MeshMessage? get lastSignal => _lastSignal;
+
   /// Motivo del último fallo; null si el último envío fue bien.
   String? get errorMessage => _errorMessage;
+
   /// Alertas EMG1 de otros nodos sin cancelar ni caducar, la más reciente
   /// última. [EmergencyAlert.isVerified] indica si la firma es válida.
   List<EmergencyAlert> get alerts => _repository.activeAlerts;
