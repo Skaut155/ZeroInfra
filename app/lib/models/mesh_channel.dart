@@ -13,6 +13,7 @@ class MeshChannel {
 
   /// Índice del canal en el nodo (0-7); es el `channel` de los mensajes.
   final int index;
+
   /// Vacío en el canal por defecto de Meshtastic.
   final String name;
   final MeshChannelRole role;

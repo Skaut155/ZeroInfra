@@ -30,8 +30,9 @@ class NodesView extends StatelessWidget {
             const SizedBox(height: 12),
             _ErrorBanner(
               message: error,
-              onOpenSettings:
-                  connection.needsSettings ? connection.openSettings : null,
+              onOpenSettings: connection.needsSettings
+                  ? connection.openSettings
+                  : null,
               onDismiss: connection.clearError,
             ),
           ],
@@ -48,8 +49,8 @@ class NodesView extends StatelessWidget {
                 onPressed: connection.status.isBusy
                     ? null
                     : (connection.isScanning
-                        ? connection.stopScan
-                        : connection.startScan),
+                          ? connection.stopScan
+                          : connection.startScan),
                 icon: connection.isScanning
                     ? const SizedBox(
                         width: 16,

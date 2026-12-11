@@ -10,22 +10,30 @@ class MeshNode {
   /// Id en texto. Con la malla real, `"!a1b2c3d4"` ([idFromNum]); en el
   /// simulador de Carlos, uno libre (`node_esp32_01`).
   final String id;
+
   /// Nombre largo. Mientras no llega la ficha del nodo, `Nodo xxxx` (los
   /// cuatro últimos dígitos del id).
   final String name;
+
   /// Grados decimales. Solo es válida si [hasPosition] es true.
   final double latitude;
+
   /// Grados decimales. Solo es válida si [hasPosition] es true.
   final double longitude;
+
   /// 0-100; solo es válido si [hasBattery] es true.
   final int batteryLevel;
+
   /// SNR (dB) del último paquete oído de este nodo; 0 si no se conoce.
   final double snr;
+
   /// Pendiente: Meshtastic no marca qué nodo es el gateway; con la placa
   /// real es siempre false (solo los simuladores marcan uno).
   final bool isGateway;
+
   /// Tiene un SOS activo, recibido o, si [isMe], enviado desde este móvil.
   final bool isEmergency;
+
   /// Última vez que se oyó al nodo; [neverHeard] si aún no se le ha oído.
   final DateTime lastHeard;
 
@@ -33,15 +41,20 @@ class MeshNode {
   /// Número de nodo Meshtastic, que identifica el nodo; 0 en los nodos del
   /// simulador de Carlos.
   final int nodeNum;
+
   /// Nombre corto; vacío si no se conoce.
   final String shortName;
+
   /// Saltos hasta este nodo: 0 = vecino directo; null si no se conoce.
   final int? hopsAway;
+
   /// Es el nodo conectado a este móvil.
   final bool isMe;
+
   /// [latitude] y [longitude] son válidas. Por defecto true, porque los
   /// nodos del simulador de Carlos siempre traen posición.
   final bool hasPosition;
+
   /// [batteryLevel] es válido. Por defecto true, como [hasPosition].
   final bool hasBattery;
 

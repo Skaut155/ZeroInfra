@@ -7,6 +7,7 @@ import '../core/constants/backend_config.dart';
 import '../data/backend/mqtt_publisher.dart';
 import '../data/ble/ble_mesh_transport.dart';
 import '../data/fake/fake_mesh_repository.dart';
+import '../data/location/phone_location.dart';
 import '../data/mesh_repository.dart';
 import '../data/meshtastic/meshtastic_client.dart';
 import 'backend_provider.dart';
@@ -19,10 +20,14 @@ import 'sos_provider.dart';
 const bool kUseFakeMesh = bool.fromEnvironment('FAKE_MESH');
 
 /// Repositorio de la app: [FakeMeshRepository] con `FAKE_MESH=true` y, si
-/// no, [MeshtasticClient] sobre Bluetooth real.
+/// no, [MeshtasticClient] sobre Bluetooth real, que envía a la placa la
+/// posición del GPS del móvil.
 MeshRepository createMeshRepository() => kUseFakeMesh
     ? FakeMeshRepository()
-    : MeshtasticClient(BleMeshTransport());
+    : MeshtasticClient(
+        BleMeshTransport(),
+        phoneLocation: GeolocatorPhoneLocation(),
+      );
 
 /// Publicador MQTT hacia el backend, o null si se compiló con
 /// `MQTT_ENABLED=false`.
@@ -48,9 +53,11 @@ class AppProviders extends StatelessWidget {
   });
 
   final Widget child;
+
   /// Solo para tests: sustituye al repositorio por defecto. Si se da, el
   /// backend queda desactivado salvo que se pase también [publisher].
   final MeshRepository? repository;
+
   /// Solo para tests: publicador MQTT falso.
   final MqttPublisher? publisher;
 

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:zeroinfra/core/emergency_codec.dart';
 import 'package:zeroinfra/data/ble/mesh_transport.dart';
+import 'package:zeroinfra/data/location/phone_location.dart';
 import 'package:zeroinfra/data/meshtastic/emergency_policy.dart';
 import 'package:zeroinfra/data/meshtastic/meshtastic_client.dart';
 import 'package:zeroinfra/generated/meshtastic/channel.pb.dart' as pb;
@@ -15,6 +16,7 @@ import 'package:zeroinfra/models/connection_status.dart';
 import 'package:zeroinfra/models/discovered_device.dart';
 import 'package:zeroinfra/models/emergency_alert.dart';
 import 'package:zeroinfra/models/mesh_message.dart';
+import 'package:zeroinfra/models/mesh_node.dart';
 
 const int _me = 0x00000001;
 const int _other = 0x00000002;
@@ -83,6 +85,23 @@ class FakeTransport implements MeshTransport {
   Future<void> dispose() async {
     await _fromRadio.close();
     await _link.close();
+  }
+}
+
+// GPS del móvil de mentira: devuelve [next] y apunta cómo se le llamó.
+class FakePhoneLocation implements PhoneLocationSource {
+  PhoneFix? next;
+  int calls = 0;
+  bool? lastAskPermission;
+
+  @override
+  Future<PhoneFix?> currentFix({
+    required Duration timeLimit,
+    bool askPermission = true,
+  }) async {
+    calls++;
+    lastAskPermission = askPermission;
+    return next;
   }
 }
 
@@ -174,9 +193,20 @@ EmgMessage emg(
   );
 }
 
+// Paquetes POSITION_APP que el cliente ha enviado a la placa.
+List<pb.MeshPacket> sentPositions(FakeTransport transport) => transport.written
+    .where(
+      (m) =>
+          m.hasPacket() && m.packet.decoded.portnum == pb.PortNum.POSITION_APP,
+    )
+    .map((m) => m.packet)
+    .toList();
+
 void main() {
   late FakeTransport transport;
   late MeshtasticClient client;
+  // Reloj de los clientes con GPS del móvil.
+  var now = DateTime(2026, 12, 11, 12);
 
   setUp(() {
     transport = FakeTransport()
@@ -250,10 +280,7 @@ void main() {
   test('si el nodo no completa la configuración, connect falla', () async {
     transport.answerConfig = false;
 
-    await expectLater(
-      client.connect('nodo'),
-      throwsA(isA<TimeoutException>()),
-    );
+    await expectLater(client.connect('nodo'), throwsA(isA<TimeoutException>()));
     expect(client.status, ConnectionStatus.disconnected);
   });
 
@@ -275,34 +302,36 @@ void main() {
     await sub.cancel();
   });
 
-  test('sendText escribe el paquete y sigue su entrega hasta el acuse',
-      () async {
-    await client.connect('nodo');
-    final statuses = <MessageStatus>[];
-    final sub = client.messages.listen((m) => statuses.add(m.status));
+  test(
+    'sendText escribe el paquete y sigue su entrega hasta el acuse',
+    () async {
+      await client.connect('nodo');
+      final statuses = <MessageStatus>[];
+      final sub = client.messages.listen((m) => statuses.add(m.status));
 
-    final sent = await client.sendText('prueba');
-    expect(sent.status, MessageStatus.transmitted);
+      final sent = await client.sendText('prueba');
+      expect(sent.status, MessageStatus.transmitted);
 
-    final packet = transport.written.last.packet;
-    expect(packet.to, _broadcast);
-    expect(packet.wantAck, isTrue);
-    // hop_limit tomado de la configuración LoRa del nodo.
-    expect(packet.hopLimit, 5);
-    expect(packet.decoded.portnum, pb.PortNum.TEXT_MESSAGE_APP);
-    expect(utf8.decode(packet.decoded.payload), 'prueba');
-    expect(packet.id, sent.packetId);
+      final packet = transport.written.last.packet;
+      expect(packet.to, _broadcast);
+      expect(packet.wantAck, isTrue);
+      // hop_limit tomado de la configuración LoRa del nodo.
+      expect(packet.hopLimit, 5);
+      expect(packet.decoded.portnum, pb.PortNum.TEXT_MESSAGE_APP);
+      expect(utf8.decode(packet.decoded.payload), 'prueba');
+      expect(packet.id, sent.packetId);
 
-    transport.push(routingPacket(packet.id, pb.Routing_Error.NONE));
-    await settle();
+      transport.push(routingPacket(packet.id, pb.Routing_Error.NONE));
+      await settle();
 
-    expect(statuses, [
-      MessageStatus.queued,
-      MessageStatus.transmitted,
-      MessageStatus.ack,
-    ]);
-    await sub.cancel();
-  });
+      expect(statuses, [
+        MessageStatus.queued,
+        MessageStatus.transmitted,
+        MessageStatus.ack,
+      ]);
+      await sub.cancel();
+    },
+  );
 
   test('un error de routing marca el mensaje como fallido', () async {
     await client.connect('nodo');
@@ -345,17 +374,18 @@ void main() {
     expect(client.nodes.firstWhere((n) => n.isMe).isEmergency, isTrue);
   });
 
-  test('cancelSos envía RESOLVED con el id del SOS y no se repite',
-      () async {
+  test('cancelSos envía RESOLVED con el id del SOS y no se repite', () async {
     await client.connect('nodo');
     await client.sendSos();
-    final alertId =
-        EmgCodec.decode(transport.written.last.packet.decoded.payload).id;
+    final alertId = EmgCodec.decode(
+      transport.written.last.packet.decoded.payload,
+    ).id;
 
     await client.cancelSos();
 
-    final resolved =
-        EmgCodec.decode(transport.written.last.packet.decoded.payload);
+    final resolved = EmgCodec.decode(
+      transport.written.last.packet.decoded.payload,
+    );
     expect(resolved.kind, EmgKind.resolved);
     expect(resolved.id, alertId);
     expect(resolved.originNode, _me);
@@ -364,18 +394,20 @@ void main() {
     await expectLater(client.cancelSos(), throwsStateError);
   });
 
-  test('el SOS propio sigue activo tras reconectar con el mismo nodo',
-      () async {
-    await client.connect('nodo');
-    await client.sendSos();
+  test(
+    'el SOS propio sigue activo tras reconectar con el mismo nodo',
+    () async {
+      await client.connect('nodo');
+      await client.sendSos();
 
-    transport.dropLink();
-    await client.connect('nodo');
+      transport.dropLink();
+      await client.connect('nodo');
 
-    expect(client.nodes.firstWhere((n) => n.isMe).isEmergency, isTrue);
-    await client.cancelSos();
-    expect(client.nodes.firstWhere((n) => n.isMe).isEmergency, isFalse);
-  });
+      expect(client.nodes.firstWhere((n) => n.isMe).isEmergency, isTrue);
+      await client.cancelSos();
+      expect(client.nodes.firstWhere((n) => n.isMe).isEmergency, isFalse);
+    },
+  );
 
   test('un ALERT recibido marca el nodo y publica la alerta', () async {
     await client.connect('nodo');
@@ -425,8 +457,7 @@ void main() {
     await sub.cancel();
   });
 
-  test('se descartan origen falso, repetidos, caducados y no EMG1',
-      () async {
+  test('se descartan origen falso, repetidos, caducados y no EMG1', () async {
     await client.connect('nodo');
     final alerts = <EmergencyAlert>[];
     final sub = client.alerts.listen(alerts.add);
@@ -444,10 +475,7 @@ void main() {
         packet: pb.MeshPacket(
           from: _other,
           to: _broadcast,
-          decoded: pb.Data(
-            portnum: pb.PortNum.PRIVATE_APP,
-            payload: [1, 2, 3],
-          ),
+          decoded: pb.Data(portnum: pb.PortNum.PRIVATE_APP, payload: [1, 2, 3]),
         ),
       ),
     );
@@ -465,9 +493,7 @@ void main() {
 
     transport.push(emgPacket(emg(EmgKind.alert), signed: false));
     // Un REPLAY lo reenvía otro nodo: tampoco cuenta como verificado.
-    transport.push(
-      emgPacket(emg(EmgKind.replay, origin: 0x09, id: 7), id: 92),
-    );
+    transport.push(emgPacket(emg(EmgKind.replay, origin: 0x09, id: 7), id: 92));
     await settle();
 
     expect(client.activeAlerts.map((a) => a.isVerified), [false, false]);
@@ -534,5 +560,153 @@ void main() {
 
     expect(client.status, ConnectionStatus.disconnected);
     expect(client.sendText('hola'), throwsStateError);
+  });
+
+  group('posición del móvil', () {
+    PhoneFix fixAt(
+      double lat,
+      double lon, {
+      double accuracy = 10,
+      DateTime? at,
+    }) => PhoneFix(
+      latitude: lat,
+      longitude: lon,
+      accuracyMeters: accuracy,
+      takenAt: at ?? now,
+    );
+
+    // Sustituye el cliente de setUp por uno con GPS del móvil simulado.
+    Future<FakePhoneLocation> usePhone(
+      PhoneFix? fix, {
+      Duration interval = MeshtasticClient.defaultPhoneFixInterval,
+    }) async {
+      final packets = transport.configPackets;
+      await client.dispose();
+      transport = FakeTransport()..configPackets = packets;
+      final phone = FakePhoneLocation()..next = fix;
+      client = MeshtasticClient(
+        transport,
+        configTimeout: const Duration(milliseconds: 200),
+        phoneLocation: phone,
+        phoneFixInterval: interval,
+        clock: () => now,
+      );
+      return phone;
+    }
+
+    MeshNode me() => client.nodes.firstWhere((n) => n.isMe);
+
+    setUp(() => now = DateTime(2026, 12, 11, 12));
+
+    test('al conectar se envía a la placa y pasa a ser la propia', () async {
+      await usePhone(fixAt(41.38879, 2.11296));
+      await client.connect('nodo');
+      await client.refreshPhonePosition();
+
+      final packet = sentPositions(transport).single;
+      expect(packet.to, _me);
+      expect(packet.channel, 0);
+      expect(packet.wantAck, isFalse);
+      expect(packet.priority, pb.MeshPacket_Priority.BACKGROUND);
+      final position = pb.Position.fromBuffer(packet.decoded.payload);
+      expect(position.latitudeI, 413887900);
+      expect(position.longitudeI, 21129600);
+      expect(position.locationSource, pb.Position_LocSource.LOC_EXTERNAL);
+      expect(position.time, now.millisecondsSinceEpoch ~/ 1000);
+
+      expect(me().hasPosition, isTrue);
+      expect(me().latitude, closeTo(41.38879, 1e-7));
+    });
+
+    test('la placa no la pisa mientras está vigente; al caducar, sí', () async {
+      await usePhone(fixAt(41.38879, 2.11296));
+      await client.connect('nodo');
+      await client.refreshPhonePosition();
+
+      transport.push(positionPacket(_me, 410000000, 20000000));
+      await settle();
+      expect(me().latitude, closeTo(41.38879, 1e-7));
+
+      now = now.add(MeshtasticClient.phoneFixTtl);
+      transport.push(positionPacket(_me, 410000000, 20000000));
+      await settle();
+      expect(me().latitude, closeTo(41.0, 1e-7));
+    });
+
+    test('no se usan fixes imprecisos, antiguos ni 0,0', () async {
+      final phone = await usePhone(null);
+      await client.connect('nodo');
+      // Espera a la lectura que se lanza al conectar.
+      await client.refreshPhonePosition();
+      for (final bad in [
+        fixAt(41.38879, 2.11296, accuracy: 80),
+        fixAt(41.38879, 2.11296, at: now.subtract(const Duration(minutes: 3))),
+        fixAt(0, 0),
+      ]) {
+        phone.next = bad;
+        await client.refreshPhonePosition();
+      }
+      expect(sentPositions(transport), isEmpty);
+      expect(me().hasPosition, isFalse);
+    });
+
+    test(
+      'un SOS sin posición lee el GPS del móvil sin pedir permiso',
+      () async {
+        final phone = await usePhone(null);
+        await client.connect('nodo');
+        await client.refreshPhonePosition();
+
+        phone.next = fixAt(41.38879, 2.11296);
+        await client.sendSos();
+
+        expect(phone.lastAskPermission, isFalse);
+        final alert = EmgCodec.decode(
+          transport.written.last.packet.decoded.payload,
+        );
+        expect(alert.text, '@41.38879,2.11296 SOS');
+        expect(sentPositions(transport), hasLength(1));
+      },
+    );
+
+    test('un SOS con la posición del móvil vigente no vuelve a leer; '
+        'con ella caducada, sí', () async {
+      final phone = await usePhone(fixAt(41.38879, 2.11296));
+      await client.connect('nodo');
+      await client.refreshPhonePosition();
+      expect(phone.calls, 1);
+
+      await client.sendSos();
+      expect(phone.calls, 1);
+      expect(
+        EmgCodec.decode(transport.written.last.packet.decoded.payload).text,
+        '@41.38879,2.11296 SOS',
+      );
+      await client.cancelSos();
+
+      now = now.add(MeshtasticClient.phoneFixTtl);
+      phone.next = fixAt(41.5, 2.5);
+      await client.sendSos();
+      expect(phone.calls, 2);
+      expect(
+        EmgCodec.decode(transport.written.last.packet.decoded.payload).text,
+        '@41.50000,2.50000 SOS',
+      );
+    });
+
+    test('la lectura periódica se detiene al perder el enlace', () async {
+      final phone = await usePhone(
+        fixAt(41.38879, 2.11296),
+        interval: const Duration(milliseconds: 10),
+      );
+      await client.connect('nodo');
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(phone.calls, greaterThanOrEqualTo(2));
+
+      transport.dropLink();
+      final calls = phone.calls;
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(phone.calls, calls);
+    });
   });
 }

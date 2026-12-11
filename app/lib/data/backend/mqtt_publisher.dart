@@ -10,10 +10,13 @@ import 'package:mqtt_client/mqtt_server_client.dart';
 abstract class MqttPublisher {
   /// true mientras hay conexión con el broker.
   bool get isConnected;
+
   /// Emite cada cambio de [isConnected].
   Stream<bool> get connectedStream;
+
   /// Empieza a conectar y reintenta hasta lograrlo o hasta [dispose].
   void start();
+
   /// Publica [payload] (texto UTF-8) en [topic]. Devuelve false si no se ha
   /// podido entregar al cliente MQTT (sin conexión o error).
   bool publish(String topic, String payload);
@@ -31,9 +34,9 @@ class MqttClientPublisher implements MqttPublisher {
     String username = '',
     String password = '',
     this.retryDelay = const Duration(seconds: 30),
-  })  : _username = username.isEmpty ? null : username,
-        _password = password.isEmpty ? null : password,
-        _client = MqttServerClient.withPort(host, _newClientId(), port) {
+  }) : _username = username.isEmpty ? null : username,
+       _password = password.isEmpty ? null : password,
+       _client = MqttServerClient.withPort(host, _newClientId(), port) {
     _client
       ..logging(on: false)
       ..keepAlivePeriod = 60

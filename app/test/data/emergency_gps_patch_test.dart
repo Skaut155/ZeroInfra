@@ -12,18 +12,23 @@ void main() {
       body: 'Necesito ayuda',
     );
     expect(text, '@41.38879,2.11296 Necesito ayuda');
-    final frame = EmgCodec.encode(EmgMessage(
-      kind: EmgKind.alert,
-      severity: 3,
-      flags: 0,
-      id: 123,
-      expiresUnix: 0,
-      originNode: 0x82e09b4e,
-      text: text,
-    ));
+    final frame = EmgCodec.encode(
+      EmgMessage(
+        kind: EmgKind.alert,
+        severity: 3,
+        flags: 0,
+        id: 123,
+        expiresUnix: 0,
+        originNode: 0x82e09b4e,
+        text: text,
+      ),
+    );
     final decoded = EmgCodec.decode(frame);
     expect(decoded.text, text);
-    expect(EmergencyText.position(decoded.text)?.latitude, closeTo(41.38879, 1e-5));
+    expect(
+      EmergencyText.position(decoded.text)?.latitude,
+      closeTo(41.38879, 1e-5),
+    );
     expect(EmergencyText.body(decoded.text), 'Necesito ayuda');
   });
 
@@ -32,7 +37,10 @@ void main() {
     expect(EmergencyText.encode(latitude: 100, longitude: 2), 'SOS');
     expect(EmergencyText.encode(latitude: double.nan, longitude: 2), 'SOS');
     expect(EmergencyText.encode(latitude: 41.5), 'SOS');
-    expect(EmergencyText.encode(latitude: 41.5, longitude: double.infinity), 'SOS');
+    expect(
+      EmergencyText.encode(latitude: 41.5, longitude: double.infinity),
+      'SOS',
+    );
   });
 
   test('texto largo no rompe Unicode ni rebasa el presupuesto orientativo', () {
@@ -41,17 +49,25 @@ void main() {
       longitude: -179.99999,
       body: List.filled(80, '🆘').join(),
     );
-    expect(utf8.encode(text).length, lessThanOrEqualTo(EmergencyPolicy.maxSignedSosTextBytes));
+    expect(
+      utf8.encode(text).length,
+      lessThanOrEqualTo(EmergencyPolicy.maxSignedSosTextBytes),
+    );
     expect(EmergencyText.position(text), isNotNull);
     expect(utf8.decode(utf8.encode(text)), text);
-    expect(EmgCodec.encode(EmgMessage(
-      kind: EmgKind.alert,
-      severity: 3,
-      flags: 0,
-      id: 44,
-      expiresUnix: 0,
-      originNode: 0x82e09b4e,
-      text: text,
-    )).length, lessThanOrEqualTo(20 + EmergencyPolicy.maxSignedSosTextBytes));
+    expect(
+      EmgCodec.encode(
+        EmgMessage(
+          kind: EmgKind.alert,
+          severity: 3,
+          flags: 0,
+          id: 44,
+          expiresUnix: 0,
+          originNode: 0x82e09b4e,
+          text: text,
+        ),
+      ).length,
+      lessThanOrEqualTo(20 + EmergencyPolicy.maxSignedSosTextBytes),
+    );
   });
 }

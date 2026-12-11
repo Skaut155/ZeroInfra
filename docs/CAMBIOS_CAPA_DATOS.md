@@ -14,6 +14,7 @@ Explica la capa de datos de la app móvil pieza a pieza: qué hace cada una y po
 - Los modelos `MeshMessage`, `MeshNode` y `EmergencyAlert` parten de los que definió la interfaz y se amplían con campos opcionales (sección 3.8).
 - El SOS viaja en EMG1, el formato de alertas del firmware del proyecto, por `PRIVATE_APP` (256) (sección 4).
 - La app envía al backend, por MQTT, las métricas del nodo cada 5 minutos y cada alerta al momento (sección 5).
+- La posición del GPS del móvil manda sobre la de la placa mientras es reciente; la app la envía a la placa (sección 6).
 
 **Validación:**
 - **Tests:** `flutter analyze` sin errores y 25 tests automáticos que pasan (sección 3.12). Usan un nodo simulado (`FakeTransport`), así que comprueban la lógica del protocolo, pero no el Bluetooth ni el firmware.
@@ -41,6 +42,7 @@ Rutas relativas a `app/`. «Nuevo» incluye los ficheros que en la última versi
 | `lib/data/ble/ble_mesh_transport.dart` | Nuevo | `BleMeshTransport`: adapta `MeshtasticBleService` a `MeshTransport` y pide permisos. |
 | `lib/data/ble/meshtastic_ble_service.dart` | Modificado | Correcciones de conexión y de vaciado de `fromRadio` (sección 3.10). |
 | `lib/data/fake/fake_mesh_repository.dart` | Nuevo | Malla simulada. |
+| `lib/data/location/phone_location.dart` | Nuevo (11/12) | GPS del móvil: lectura, filtro y fuente con `geolocator` (sección 6). |
 | `lib/core/permissions/permission_service.dart` | Modificado | Permisos según plataforma y versión de Android (sección 3.10). |
 | `lib/core/constants/meshtastic_ble.dart` | Modificado | Solo comentarios. |
 | `lib/models/mesh_message.dart`, `mesh_node.dart` | Modificado | Modelos de Carlos ampliados (sección 3.8). |
@@ -230,7 +232,7 @@ Comparación con la versión `9554d6c`.
 | Cada `connect` añadía un listener a `connectionState` con `cancelWhenDisconnected(delayed: true, next: true)`: los de intentos fallidos se acumulaban. Además, `connectionState` emite el estado actual al suscribirse (`disconnected` antes de conectar), que se tomaba por una desconexión real. | Una sola suscripción guardada en `_connSub`, cancelada de forma explícita; un contador de intentos (`_attempt`) descarta eventos de intentos anteriores; los `disconnected` previos a ver `connected` se ignoran. Si se cancela la suscripción tras haber visto `connected`, se emite `disconnected` a mano. |
 | Nada impedía dos `connect` simultáneos. | `_isConnecting` lanza `StateError`; conectar al mismo dispositivo no hace nada; a otro distinto, desconecta primero. |
 | Las características se asignaban a los campos antes de comprobar que estaban las tres. | Se buscan en variables locales y se guardan solo al final, tras comprobar que el nodo sigue conectado y el intento es el actual. |
-| `requestMtu(512)` en Android (con `import 'dart:io'`). | Eliminado: en flutter_blue_plus `connect()` ya pide un MTU de 512 en Android (parámetro `mtu`). |
+| `requestMtu(512)` en Android (con `import 'dart:io'`). | Se pide después del emparejamiento (ver «Reconexión con una placa ya emparejada»). |
 | `dispose` no invalidaba listeners ni la suscripción de conexión. | Incrementa `_attempt` y cancela `_connSub`. |
 
 **`PermissionService`**
@@ -244,6 +246,19 @@ Comparación con la versión `9554d6c`.
 En el manifiesto, `BLUETOOTH` y `BLUETOOTH_ADMIN` llevan ahora `maxSdkVersion="30"`: solo hacen falta hasta Android 11.
 
 **Emparejamiento con PIN (añadido el 18/11, tras la primera prueba con la placa).** En el primer intento de cada móvil la vinculación fallaba y el segundo funcionaba. El firmware de Meshtastic exige un enlace cifrado para escribir en `toRadio`. Como el móvil no estaba emparejado, Android lanzaba el diálogo del PIN al escribir `want_config_id`, y esa escritura caduca a los 15 s (límite de `write()` en flutter_blue_plus): si el PIN tardaba más, la conexión se abortaba y el emparejamiento terminaba justo después. Ahora `connect()` llama a `device.createBond()` en Android justo después de conectar, antes de cualquier escritura. Esa llamada espera hasta 90 s al PIN y vuelve enseguida si el móvil ya estaba emparejado. Si el usuario cancela o el PIN es incorrecto, se lanza un `StateError` con un mensaje para la pantalla de Nodos.
+
+**Reconexión con una placa ya emparejada (8/12, corregido el 11/12).** Con el móvil ya emparejado, un MTU pedido nada más conectar se queda sin respuesta (*timeout* y después `GATT_ERROR 133`): se cruza con el cifrado del enlace. Al emparejar por primera vez sí funciona, porque se pide con el cifrado ya hecho. Cambios:
+
+- `device.connect(mtu: null)` y `createBond()` solo si el móvil no estaba emparejado.
+- Después de descubrir los servicios se lee `fromRadio`, que el firmware solo deja leer con el enlace cifrado: la lectura espera a que termine el cifrado. Solo entonces se pide el MTU de 512, con un reintento. Antes de `want_config` la cola del nodo está vacía, así que la lectura no pierde paquetes.
+- Si el móvil estaba emparejado y esa lectura falla, la placa ha perdido el emparejamiento (reflasheo, reset o lista llena) y el cifrado fallará siempre: se borra el emparejamiento del móvil (`removeBond()`) y se pide volver a conectar con el PIN.
+- Si se pide conectar a la misma placa justo después de un corte que Android aún no ha notificado, se reconecta en vez de dar por buena la conexión antigua.
+- `discoverServices(subscribeToServicesChanged: false)`: flutter_blue_plus se suscribe por defecto a «Service Changed» (2a05), y algunas placas ya emparejadas rechazan esa suscripción con el enlace aún sin cifrar (`GATT_REQUEST_NOT_SUPPORTED`). La app no la necesita.
+- Si el descubrimiento no encuentra el servicio de Meshtastic (Android devolvió 0 servicios con una placa), se borra la caché GATT de Android y se descubre otra vez.
+- Al desconectar y antes de cada conexión se cierran todas las placas que flutter_blue_plus tenga abiertas (también las de intentos fallidos) y se olvida la conexión anterior, como al reiniciar la app. Los emparejamientos no se tocan: los guarda Android.
+- Emparejamiento más tolerante: si `createBond()` falla porque Android ya había empezado a emparejar por su cuenta («returned false»), se espera a que ese emparejamiento termine en vez de abortar. Si la placa no se empareja, no se aborta enseguida: la lectura cifrada de después decide (una placa sin PIN no lo necesita) y, si falla, se avisa de que la placa no ha aceptado el emparejamiento. La espera del PIN baja de 90 a 60 s.
+
+La primera versión (8/12) pedía el MTU justo después de conectar y borraba el emparejamiento tras dos fallos seguidos; en las pruebas del 11/12 la reconexión seguía fallando por el MTU y no detectaba el emparejamiento perdido cuando el fallo llegaba al leer.
 
 ### 3.11 `pubspec.yaml`
 
@@ -340,7 +355,7 @@ La app envía al broker EMQX del backend (`nattech.fib.upc.edu:40375`), con la c
 | Tema | Cuándo | Contenido |
 |---|---|---|
 | `zeroinfra/nodes/<node_id>/metrics` | Cada 5 minutos | Contadores de la ventana: mensajes enviados y recibidos, alertas enviadas y recibidas, nodos oídos (`connected_nodes`), retransmitidos (`messages_relayed`), descartados por cola llena (`tx_dropped`), ocupación del canal (`channel_utilization`) y posición del nodo propio (`gps`). |
-| `zeroinfra/nodes/<node_id>/alerts` | Al momento | Cada alerta EMG1, propia o recibida, y su cancelación: tipo, origen, id, gravedad, posición, si está verificada y hora. |
+| `zeroinfra/nodes/<node_id>/alerts` | Al momento | Cada alerta EMG1, propia o recibida, y su cancelación: tipo, origen, id, gravedad, posición y hora. No incluye si la firma está verificada: el backend no lo usa. |
 
 `<node_id>` es el número del nodo conectado en 8 cifras hexadecimales, sin `!` (`82e09b4e`).
 
@@ -370,7 +385,46 @@ La app envía al broker EMQX del backend (`nattech.fib.upc.edu:40375`), con la c
 - La altitud: la capa de datos no la guarda, así que `gps` no la incluye.
 - La placa tiene que enviar su telemetría de dispositivo para que haya `LocalStats` (configuración de Cristina).
 
-## 6. Limitaciones y pendiente
+## 6. Posición del GPS del móvil
+
+**Regla:** manda la posición del móvil mientras sea reciente; si no hay, la del GPS de la placa. Se aplica en la app (mapa, SOS y métricas del backend) y, con el parche del firmware de Cristina, en lo que la placa emite a la malla.
+
+### Cómo funciona
+
+1. Al conectar y cada 5 minutos, `MeshtasticClient` lee el GPS del móvil (`PhoneLocationSource`). El fix solo se acepta con precisión ≤ 50 m, menos de 2 minutos de antigüedad y coordenadas válidas distintas de 0,0 (`PhoneFix.isUsableAt`).
+2. El fix aceptado pasa a ser la posición del nodo propio en la app y se envía a la placa en un `POSITION_APP` dirigido a su propio número (canal 0, sin acuse, prioridad `BACKGROUND`, `location_source = LOC_EXTERNAL`). La placa lo guarda como su posición sin emitirlo en ese momento y lo difunde en su envío periódico (`position.broadcast_secs`).
+3. La posición del móvil está **vigente 11 minutos** (`phoneFixTtl`: dos envíos y margen). Mientras lo está, la app ignora las posiciones del nodo propio que llegan de la placa; el parche del firmware hace lo mismo con su GPS (`kPhonePositionTtlMs`, mismo valor).
+4. Si el móvil deja de enviar (app cerrada o en segundo plano, ubicación apagada, sin permiso, sin fix), la posición caduca y vuelve a mandar el GPS de la placa.
+5. **SOS:** si al pulsarlo el nodo propio no tiene posición, o solo una del móvil ya caducada, se intenta una lectura puntual del móvil (máximo 5 s, sin diálogo de permiso). Si falla, el SOS sale con la posición que haya o sin ella; nunca se bloquea.
+
+El GPS del móvil no necesita internet; sin datos, el primer fix solo tarda más.
+
+### Ficheros
+
+- `lib/data/location/phone_location.dart` (nuevo): `PhoneFix` (lectura y filtro), `PhoneLocationSource` (interfaz) y `GeolocatorPhoneLocation` (implementación con `geolocator`). El permiso de ubicación se pide como mucho una vez por sesión, en la primera lectura tras conectar.
+- `lib/data/meshtastic/meshtastic_client.dart`: lectura periódica, envío a la placa, prioridad sobre la posición de la placa y lectura puntual del SOS. Sin `phoneLocation` (tests antiguos, simulador) se comporta como antes.
+- `lib/providers/app_providers.dart`: crea el cliente con `GeolocatorPhoneLocation`.
+- `pubspec.yaml`: `geolocator`. Los permisos de ubicación ya estaban en `AndroidManifest.xml` e `Info.plist`.
+- Tests: `test/data/phone_location_test.dart` y el grupo «posición del móvil» de `test/data/meshtastic_client_test.dart`.
+
+### Por qué así
+
+- **A la propia placa y no en difusión:** una sola fuente de emisión (la placa), que aplica la precisión del canal y su ritmo de envío. Difundirla desde la app duplicaría el tiempo de radio.
+- **Por qué hace falta el parche del firmware:** en Meshtastic gana la última posición escrita. Con el GPS activado, la placa la sustituye por la suya cuando tiene señal y por 0,0 cuando recibe la hora de los satélites sin fix (`MeshService::onGPSChanged`).
+- **Por qué la app también aplica la regla:** la placa no devuelve al móvil los paquetes que le llegan de él (`RoutingModule.cpp`, `from != 0`); sin la regla en la app, una posición de la placa podría sustituir a la del móvil en el mapa.
+
+### Requisitos en las placas
+
+- `fixed_position` desactivado (`meshtastic --remove-position`): con posición fija la placa ignora la del móvil.
+- `position_precision` del canal 0 mayor que 0 (32 = exacta): con 0 la placa descarta la posición del móvil y no emite ninguna.
+- `position.broadcast_secs 300`, para emitir al mismo ritmo que la app.
+
+### Pendiente
+
+- Probar con la placa y el parche de Cristina (instrucciones en `PARA_CRISTINA_GPS.md`).
+- Con la app en segundo plano Android deja de dar ubicación: entonces manda la placa.
+
+## 7. Limitaciones y pendiente
 
 - **Prueba con la placa a medias:** la conexión y la descarga de la configuración funcionan; falta comprobar la lista de nodos, los mensajes y la corrección del emparejamiento.
 - **Sin persistencia:** historial y nodos viven en memoria.

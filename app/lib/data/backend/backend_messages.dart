@@ -61,7 +61,6 @@ abstract final class BackendMessages {
       'severity': alert.severity,
       if (alert.hasPosition) 'latitude': _round(alert.latitude!, 6),
       if (alert.hasPosition) 'longitude': _round(alert.longitude!, 6),
-      'verified': alert.isVerified,
       'timestamp': DateTime.now().millisecondsSinceEpoch ~/ 1000,
     };
   }

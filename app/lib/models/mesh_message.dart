@@ -22,20 +22,27 @@ class MeshMessage {
   /// Clave única del mensaje en la app. Con la malla real es
   /// `"<senderId>_<packetId>"`; no es el id del paquete (ver [packetId]).
   final String id;
+
   /// Id en texto del remitente; con la malla real, `"!a1b2c3d4"`.
   final String senderId;
+
   /// Nombre del remitente en el momento de crear el mensaje.
   final String senderName;
+
   /// [broadcastId] (o null) en una difusión; en un directo, el id del nodo
   /// destinatario.
   final String? recipientId;
+
   /// Texto. En un SOS, una descripción legible (`EmergencyText.describe`);
   /// lo que viaja por radio es un EMG1 binario.
   final String content;
+
   /// Hora de envío o de recepción en este móvil.
   final DateTime timestamp;
+
   /// Enviado desde este móvil.
   final bool isMe;
+
   /// Estado de entrega. Es mutable porque el simulador de Carlos lo cambia
   /// en el sitio; la capa real no lo modifica, emite una copia ([copyWith]).
   MessageStatus status;
@@ -44,12 +51,16 @@ class MeshMessage {
   /// Id del paquete Meshtastic (`MeshPacket.id`), el que casa con su acuse;
   /// 0 en los mensajes simulados.
   final int packetId;
+
   /// Número del nodo remitente; 0 en los mensajes del simulador de Carlos.
   final int senderNum;
+
   /// Número del nodo destinatario; null en una difusión.
   final int? recipientNum;
+
   /// Índice del canal (`MeshChannel.index`) por el que viaja.
   final int channel;
+
   /// Es un SOS o su cancelación (EMG1, ver `emergency_policy.dart`).
   final bool isSos;
 
@@ -58,6 +69,7 @@ class MeshMessage {
 
   /// Va dirigido a un nodo concreto (no es una difusión).
   bool get isDirect => recipientId != null && recipientId != broadcastId;
+
   /// Es un SOS de la malla real ([isSos]) o la alerta del simulador de
   /// Carlos (`senderId == 'sos_beacon'`).
   bool get isEmergency => isSos || senderId == 'sos_beacon';

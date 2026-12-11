@@ -195,10 +195,7 @@ class FakeMeshRepository implements MeshRepository {
       const Duration(seconds: 45),
       () => _receiveAlert(0x0a0b0c04, id: 2, verified: false),
     );
-    _later(
-      const Duration(seconds: 90),
-      () => _resolveAlert(0x0a0b0c03, id: 1),
-    );
+    _later(const Duration(seconds: 90), () => _resolveAlert(0x0a0b0c03, id: 1));
   }
 
   void _receiveAlert(
@@ -255,10 +252,7 @@ class FakeMeshRepository implements MeshRepository {
       _nodesController.add(nodes);
     }
     _alertsController.add(alert);
-    _receiveSosMessage(
-      origin,
-      EmergencyText.describe(kind: EmgKind.resolved),
-    );
+    _receiveSosMessage(origin, EmergencyText.describe(kind: EmgKind.resolved));
   }
 
   void _receiveSosMessage(int origin, String content) {
@@ -442,9 +436,7 @@ class FakeMeshRepository implements MeshRepository {
     );
     _later(
       const Duration(milliseconds: 1500),
-      () => _messagesController.add(
-        sent.copyWith(status: MessageStatus.ack),
-      ),
+      () => _messagesController.add(sent.copyWith(status: MessageStatus.ack)),
     );
     return sent;
   }

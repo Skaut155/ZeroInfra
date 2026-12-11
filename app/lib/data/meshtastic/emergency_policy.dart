@@ -1,4 +1,5 @@
 import 'dart:convert';
+
 import '../../core/emergency_codec.dart';
 import '../../generated/meshtastic/mesh.pbenum.dart' show MeshPacket_Priority;
 import '../../generated/meshtastic/portnums.pbenum.dart' show PortNum;
@@ -12,20 +13,27 @@ import '../../generated/meshtastic/portnums.pbenum.dart' show PortNum;
 abstract final class EmergencyPolicy {
   /// Puerto que reconoce el módulo de emergencias del firmware.
   static const PortNum portNum = PortNum.PRIVATE_APP;
+
   /// Prioridad en la cola del nodo emisor (el firmware la fija igualmente).
   static const MeshPacket_Priority priority = MeshPacket_Priority.ALERT;
+
   /// TTL en saltos; 7 es el máximo del protocolo (3 bits de cabecera).
   static const int hopLimit = 7;
+
   /// Canal por el que se difunde (el primario).
   static const int channel = 0;
+
   /// Gravedad de un SOS enviado desde la app (1 a 3; 3 es la máxima).
   static const int severity = 3;
+
   /// 0 = sin caducidad. La hora de las placas puede no ser fiable, así que
   /// la app no fija una.
   static const int expiresUnix = 0;
+
   /// Texto del SOS tras las coordenadas. Debe ser corto: si el paquete no
   /// cabe junto con la firma, pierde la prioridad en los retransmisores.
   static const String text = 'SOS';
+
   /// Presupuesto conservador para facilitar firmas XEdDSA en broadcast.
   /// NO es una garantía de firma: depende de otros campos y del firmware.
   static const int maxSignedSosTextBytes = 120;
@@ -48,7 +56,8 @@ abstract final class EmergencyText {
   }) {
     // Si falta una coordenada o los valores son inválidos, enviar el SOS
     // sin localización. El envío de una alerta nunca depende del GPS.
-    final validPosition = latitude != null &&
+    final validPosition =
+        latitude != null &&
         longitude != null &&
         latitude.isFinite &&
         longitude.isFinite &&

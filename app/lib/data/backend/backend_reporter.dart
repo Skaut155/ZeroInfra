@@ -58,8 +58,10 @@ class BackendReporter {
   bool _started = false;
 
   bool get isConnected => _publisher.isConnected;
+
   /// Mensajes a la espera de conexión con el broker.
   int get pending => _queue.length;
+
   /// Última vez que se entregó algo al broker; null si aún nunca.
   DateTime? get lastPublishedAt => _lastPublishedAt;
 

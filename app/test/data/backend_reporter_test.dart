@@ -144,7 +144,11 @@ void main() {
       _node(_me, me: true, heard: now),
       _node(_other, me: false, heard: now.add(const Duration(minutes: 1))),
       // Oído antes de la ventana: no cuenta como conectado.
-      _node(0x0a0b0c03, me: false, heard: now.subtract(const Duration(hours: 1))),
+      _node(
+        0x0a0b0c03,
+        me: false,
+        heard: now.subtract(const Duration(hours: 1)),
+      ),
     ];
     repository.messagesController
       ..add(_text('a', mine: true))
@@ -182,7 +186,7 @@ void main() {
     expect(alert.json['origin'], '1a21fd32');
     expect(alert.json['id'], '1a2b3c4d');
     expect(alert.json['latitude'], 41.5);
-    expect(alert.json['verified'], isTrue);
+    expect(alert.json.containsKey('verified'), isFalse);
   });
 
   test('LocalStats se envía como diferencia entre ventanas', () async {
@@ -214,10 +218,10 @@ void main() {
     await settle();
 
     expect(reporter.pending, 0);
-    expect(
-      publisher.published.map((p) => p.topic.split('/').last),
-      ['metrics', 'alerts'],
-    );
+    expect(publisher.published.map((p) => p.topic.split('/').last), [
+      'metrics',
+      'alerts',
+    ]);
   });
 
   test('la cola descarta lo más antiguo al llenarse', () async {

@@ -1,9 +1,8 @@
 /// Constantes generales de la app y de Meshtastic sobre BLE (UUID del servicio
 /// y de sus características, y dirección de broadcast de la malla).
 class AppConstants {
-  
   static const String appName = "ZeroInfra";
-  
+
   /// Dirección de destino para enviar a toda la malla (broadcast).
   static const int broadcastAddress = 0xFFFFFFFF;
 
@@ -11,10 +10,11 @@ class AppConstants {
   static const String meshtasticUUID = "6ba1b218-15a8-461f-9fa8-5dcae273eafd";
 
   /// UUID de `toRadio` (escritura: la app envía paquetes al nodo).
-  static const String writeToRadioUUID = "f75c76d2-129e-4dad-a1dd-7866124401e7"; 
+  static const String writeToRadioUUID = "f75c76d2-129e-4dad-a1dd-7866124401e7";
 
   /// UUID de `fromRadio` (lectura: paquetes que el nodo tiene para la app).
-  static const String readFromRadioUUID = "2c55e69e-4993-11ed-b878-0242ac120002";  
+  static const String readFromRadioUUID =
+      "2c55e69e-4993-11ed-b878-0242ac120002";
 
   /// UUID de `fromNum` (leer, notificar y escribir): avisa de que hay
   /// paquetes pendientes en `fromRadio`.

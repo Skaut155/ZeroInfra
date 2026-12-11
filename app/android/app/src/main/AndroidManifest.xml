@@ -10,6 +10,10 @@
     <!-- Permisos de Ubicación (necesarios para GPS y nodos LoRa) -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+
+    <!-- Internet: envío al backend por MQTT y descarga de los mapas. En debug
+         Flutter lo añade solo; sin esta línea, la versión release no tiene red. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:label="zeroinfra"
         android:name="${applicationName}"

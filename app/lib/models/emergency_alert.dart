@@ -27,6 +27,7 @@ class EmergencyAlert {
   /// Posición que trae el texto de la alerta; null si no la trae.
   final double? latitude;
   final double? longitude;
+
   /// El firmware verificó la firma del emisor (`MeshPacket.xeddsa_signed`).
   /// Si es false, cualquiera podría haber suplantado al origen.
   final bool isVerified;
