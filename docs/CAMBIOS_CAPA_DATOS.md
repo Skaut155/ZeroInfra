@@ -230,7 +230,7 @@ Comparación con la versión `9554d6c`.
 | Cada `connect` añadía un listener a `connectionState` con `cancelWhenDisconnected(delayed: true, next: true)`: los de intentos fallidos se acumulaban. Además, `connectionState` emite el estado actual al suscribirse (`disconnected` antes de conectar), que se tomaba por una desconexión real. | Una sola suscripción guardada en `_connSub`, cancelada de forma explícita; un contador de intentos (`_attempt`) descarta eventos de intentos anteriores; los `disconnected` previos a ver `connected` se ignoran. Si se cancela la suscripción tras haber visto `connected`, se emite `disconnected` a mano. |
 | Nada impedía dos `connect` simultáneos. | `_isConnecting` lanza `StateError`; conectar al mismo dispositivo no hace nada; a otro distinto, desconecta primero. |
 | Las características se asignaban a los campos antes de comprobar que estaban las tres. | Se buscan en variables locales y se guardan solo al final, tras comprobar que el nodo sigue conectado y el intento es el actual. |
-| `requestMtu(512)` en Android (con `import 'dart:io'`). | Eliminado: en flutter_blue_plus `connect()` ya pide un MTU de 512 en Android (parámetro `mtu`). |
+| `requestMtu(512)` en Android (con `import 'dart:io'`). | Se pide después del emparejamiento (ver «Reconexión con una placa ya emparejada»). |
 | `dispose` no invalidaba listeners ni la suscripción de conexión. | Incrementa `_attempt` y cancela `_connSub`. |
 
 **`PermissionService`**
@@ -244,6 +244,19 @@ Comparación con la versión `9554d6c`.
 En el manifiesto, `BLUETOOTH` y `BLUETOOTH_ADMIN` llevan ahora `maxSdkVersion="30"`: solo hacen falta hasta Android 11.
 
 **Emparejamiento con PIN (añadido el 18/11, tras la primera prueba con la placa).** En el primer intento de cada móvil la vinculación fallaba y el segundo funcionaba. El firmware de Meshtastic exige un enlace cifrado para escribir en `toRadio`. Como el móvil no estaba emparejado, Android lanzaba el diálogo del PIN al escribir `want_config_id`, y esa escritura caduca a los 15 s (límite de `write()` en flutter_blue_plus): si el PIN tardaba más, la conexión se abortaba y el emparejamiento terminaba justo después. Ahora `connect()` llama a `device.createBond()` en Android justo después de conectar, antes de cualquier escritura. Esa llamada espera hasta 90 s al PIN y vuelve enseguida si el móvil ya estaba emparejado. Si el usuario cancela o el PIN es incorrecto, se lanza un `StateError` con un mensaje para la pantalla de Nodos.
+
+**Reconexión con una placa ya emparejada (8/12, corregido el 11/12).** Con el móvil ya emparejado, un MTU pedido nada más conectar se queda sin respuesta (*timeout* y después `GATT_ERROR 133`): se cruza con el cifrado del enlace. Al emparejar por primera vez sí funciona, porque se pide con el cifrado ya hecho. Cambios:
+
+- `device.connect(mtu: null)` y `createBond()` solo si el móvil no estaba emparejado.
+- Después de descubrir los servicios se lee `fromRadio`, que el firmware solo deja leer con el enlace cifrado: la lectura espera a que termine el cifrado. Solo entonces se pide el MTU de 512, con un reintento. Antes de `want_config` la cola del nodo está vacía, así que la lectura no pierde paquetes.
+- Si el móvil estaba emparejado y esa lectura falla, la placa ha perdido el emparejamiento (reflasheo, reset o lista llena) y el cifrado fallará siempre: se borra el emparejamiento del móvil (`removeBond()`) y se pide volver a conectar con el PIN.
+- Si se pide conectar a la misma placa justo después de un corte que Android aún no ha notificado, se reconecta en vez de dar por buena la conexión antigua.
+- `discoverServices(subscribeToServicesChanged: false)`: flutter_blue_plus se suscribe por defecto a «Service Changed» (2a05), y algunas placas ya emparejadas rechazan esa suscripción con el enlace aún sin cifrar (`GATT_REQUEST_NOT_SUPPORTED`). La app no la necesita.
+- Si el descubrimiento no encuentra el servicio de Meshtastic (Android devolvió 0 servicios con una placa), se borra la caché GATT de Android y se descubre otra vez.
+- Al desconectar y antes de cada conexión se cierran todas las placas que flutter_blue_plus tenga abiertas (también las de intentos fallidos) y se olvida la conexión anterior, como al reiniciar la app. Los emparejamientos no se tocan: los guarda Android.
+- Emparejamiento más tolerante: si `createBond()` falla porque Android ya había empezado a emparejar por su cuenta («returned false»), se espera a que ese emparejamiento termine en vez de abortar. Si la placa no se empareja, no se aborta enseguida: la lectura cifrada de después decide (una placa sin PIN no lo necesita) y, si falla, se avisa de que la placa no ha aceptado el emparejamiento. La espera del PIN baja de 90 a 60 s.
+
+La primera versión (8/12) pedía el MTU justo después de conectar y borraba el emparejamiento tras dos fallos seguidos; en las pruebas del 11/12 la reconexión seguía fallando por el MTU y no detectaba el emparejamiento perdido cuando el fallo llegaba al leer.
 
 ### 3.11 `pubspec.yaml`
 
@@ -340,7 +353,7 @@ La app envía al broker EMQX del backend (`nattech.fib.upc.edu:40375`), con la c
 | Tema | Cuándo | Contenido |
 |---|---|---|
 | `zeroinfra/nodes/<node_id>/metrics` | Cada 5 minutos | Contadores de la ventana: mensajes enviados y recibidos, alertas enviadas y recibidas, nodos oídos (`connected_nodes`), retransmitidos (`messages_relayed`), descartados por cola llena (`tx_dropped`), ocupación del canal (`channel_utilization`) y posición del nodo propio (`gps`). |
-| `zeroinfra/nodes/<node_id>/alerts` | Al momento | Cada alerta EMG1, propia o recibida, y su cancelación: tipo, origen, id, gravedad, posición, si está verificada y hora. |
+| `zeroinfra/nodes/<node_id>/alerts` | Al momento | Cada alerta EMG1, propia o recibida, y su cancelación: tipo, origen, id, gravedad, posición y hora. No incluye si la firma está verificada: el backend no lo usa. |
 
 `<node_id>` es el número del nodo conectado en 8 cifras hexadecimales, sin `!` (`82e09b4e`).
 

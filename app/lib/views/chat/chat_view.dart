@@ -105,6 +105,11 @@ class _ChatViewState extends State<ChatView> {
     final peerNodes = nodes.others;
     final channels = chat.channels;
     final hasChannelZero = channels.any((channel) => channel.index == 0);
+ 
+    if (_selectedChannel != 0 &&
+        !channels.any((channel) => channel.index == _selectedChannel)) {
+      _selectedChannel = 0;
+    }
     final effectiveNodeNum =
         _selectedNodeNum != null &&
             peerNodes.any((node) => node.nodeNum == _selectedNodeNum)

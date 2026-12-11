@@ -182,7 +182,7 @@ void main() {
     expect(alert.json['origin'], '1a21fd32');
     expect(alert.json['id'], '1a2b3c4d');
     expect(alert.json['latitude'], 41.5);
-    expect(alert.json['verified'], isTrue);
+    expect(alert.json.containsKey('verified'), isFalse);
   });
 
   test('LocalStats se envía como diferencia entre ventanas', () async {

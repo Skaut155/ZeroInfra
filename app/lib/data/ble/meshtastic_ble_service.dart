@@ -12,7 +12,7 @@ import '../../core/constants/meshtastic_ble.dart';
 /// Esta clase gestiona exclusivamente el intercambio de **bytes crudos** (`List<int>`)
 /// siguiendo el protocolo GATT y el patrón de "Timbre y Buzón" del firmware:
 /// - **Escaneo y Conexión:** Localiza el nodo mediante su UUID de servicio, establece
-///   el enlace BLE (en Android, `connect()` ya negocia el MTU) y descubre sus
+///   el enlace BLE, lo empareja y negocia el MTU (en Android) y descubre sus
 ///   endpoints críticos.
 /// - **Buzón (`fromRadio`):** Característica de lectura de donde se extraen los paquetes binarios.
 /// - **Timbre (`fromNum`):** Característica de notificación que avisa cuándo hay datos pendientes.
@@ -138,7 +138,13 @@ class MeshtasticBleService {
       throw StateError('Ya hay una conexión en curso');
     }
     final current = _device;
-    if (current != null && current.remoteId == device.remoteId) return;
+    // Si el enlace se ha caído pero Android aún no lo ha notificado, se
+    // reconecta en vez de dar por buena la conexión antigua.
+    if (current != null &&
+        current.remoteId == device.remoteId &&
+        device.isConnected) {
+      return;
+    }
 
     _isConnecting = true;
     // A partir de aquí, los listeners de intentos anteriores quedan obsoletos.
@@ -146,6 +152,9 @@ class MeshtasticBleService {
     // true mientras la interfaz ha recibido un `connected` de este intento y
     // todavía no su `disconnected` correspondiente.
     var sawConnected = false;
+    final android = !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+    var wasBonded = false;
+    var paired = false;
 
     try {
       await FlutterBluePlus.stopScan(); // deja de buscar/escanear dispositivos
@@ -164,6 +173,8 @@ class MeshtasticBleService {
         _clear();
         _emitConnectionState(BluetoothConnectionState.disconnected);
       }
+      // Empieza siempre desde cero, como con la app recién abierta.
+      await _releaseAll();
 
       // Se escucha el estado ANTES de conectar para no perder ningún evento.
       // `connectionState` emite el estado actual nada más suscribirse, y en un
@@ -186,34 +197,29 @@ class MeshtasticBleService {
         }
       });
 
-      await device.connect();
+      if (android) {
+        final bond = await device.bondState.first.timeout(
+          const Duration(seconds: 2),
+          onTimeout: () => BluetoothBondState.none,
+        );
+        wasBonded = bond == BluetoothBondState.bonded;
+      }
 
-      // Android: el firmware de Meshtastic exige un enlace cifrado para
-      // escribir en toRadio. Si el móvil aún no está emparejado, Android
-      // pide el PIN en la primera escritura, y esa escritura caduca a los
-      // 15 s, lo que hacía fallar siempre la primera vinculación. Se fuerza
-      // aquí el emparejamiento, que espera hasta 90 s a que se introduzca el
-      // PIN. Si ya estaba emparejado, vuelve enseguida.
-      if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-        try {
-          await device.createBond();
-        } on FlutterBluePlusException catch (e) {
-          debugPrint('Emparejamiento BLE fallido: $e');
-          throw StateError(
-            'No se completó el emparejamiento con la placa. '
-            'Comprueba el PIN e inténtalo otra vez.',
-          );
-        }
+      // Sin MTU automático: con el móvil ya emparejado, un MTU pedido nada
+      // más conectar se queda sin respuesta mientras se cifra el enlace. Se
+      // pide más abajo, con el enlace ya cifrado.
+      await device.connect(mtu: null);
+
+      if (android) {
+        // El firmware de Meshtastic exige un enlace cifrado para escribir en
+        // toRadio. Sin emparejar, Android pediría el PIN en la primera
+        // escritura, que caduca a los 15 s; createBond espera hasta 90 s.
+        if (!wasBonded) paired = await _pair(device);
       }
 
       // Tras conectar, la tabla GATT del periférico está en blanco en la memoria del móvil.
       // Hay que volver a descubrir los servicios después de cada conexión.
-      final services = await device.discoverServices();
-      final service = services.firstWhere(
-        (s) => s.uuid == _serviceGuid, // UUID del servicio principal de Meshtastic
-        orElse: () =>
-            throw StateError('El dispositivo no ofrece el servicio Meshtastic'),
-      );
+      final service = await _discoverMeshtasticService(device, android);
 
       BluetoothCharacteristic? toRadio;
       BluetoothCharacteristic? fromRadio;
@@ -230,6 +236,16 @@ class MeshtasticBleService {
       // Si falta alguna de las tres características, se aborta la conexión
       if (toRadio == null || fromRadio == null || fromNum == null) {
         throw StateError('Faltan características de Meshtastic en el nodo');
+      }
+
+      if (android) {
+        await _waitForEncryption(
+          device,
+          fromRadio,
+          wasBonded: wasBonded,
+          paired: paired,
+        );
+        await _requestMtu(device);
       }
 
       // Escribe en el descriptor de fromNum para suscribir el móvil a
@@ -281,6 +297,129 @@ class MeshtasticBleService {
     }
   }
 
+  // Empareja con la placa: Android muestra el aviso del PIN. Devuelve true
+  // si queda emparejada.
+  //
+  // A veces Android empieza el emparejamiento por su cuenta (la placa lo
+  // pide al conectar) y createBond falla con «returned false» aunque el
+  // emparejamiento siga en marcha: entonces se espera a que termine. Si no
+  // se empareja, no se aborta aquí: una placa sin PIN (bluetooth.mode
+  // NO_PIN) no lo necesita, y la lectura cifrada de después decide.
+  Future<bool> _pair(BluetoothDevice device) async {
+    try {
+      await device.createBond(timeout: 60);
+      return true;
+    } catch (e) {
+      debugPrint('Emparejamiento BLE: $e');
+    }
+    // ¿Hay un emparejamiento en curso? Puede tardar un instante en empezar.
+    final started = await device.bondState
+        .firstWhere((s) => s != BluetoothBondState.none)
+        .timeout(
+          const Duration(seconds: 3),
+          onTimeout: () => BluetoothBondState.none,
+        );
+    if (started != BluetoothBondState.bonding) {
+      return started == BluetoothBondState.bonded;
+    }
+    final result = await device.bondState
+        .firstWhere((s) => s != BluetoothBondState.bonding)
+        .timeout(
+          const Duration(seconds: 60),
+          onTimeout: () => BluetoothBondState.none,
+        );
+    debugPrint('Emparejamiento BLE terminado: $result');
+    return result == BluetoothBondState.bonded;
+  }
+
+  // Descubre el servicio de Meshtastic.
+  //
+  // Sin suscribirse a «Service Changed» (2a05): con el móvil ya emparejado y
+  // el enlace aún sin cifrar, algunas placas rechazan esa suscripción
+  // (GATT_REQUEST_NOT_SUPPORTED) y la conexión fallaba. La app no la usa.
+  //
+  // Si Android devuelve la tabla vacía o sin el servicio, suele ser su caché
+  // GATT desfasada: se borra y se vuelve a descubrir una vez.
+  Future<BluetoothService> _discoverMeshtasticService(
+    BluetoothDevice device,
+    bool android,
+  ) async {
+    BluetoothService? find(List<BluetoothService> services) {
+      for (final s in services) {
+        if (s.uuid == _serviceGuid) return s;
+      }
+      return null;
+    }
+
+    var service = find(
+      await device.discoverServices(subscribeToServicesChanged: false),
+    );
+    if (service == null && android) {
+      debugPrint('Servicio Meshtastic no encontrado: se borra la caché GATT');
+      await device.clearGattCache();
+      service = find(
+        await device.discoverServices(subscribeToServicesChanged: false),
+      );
+    }
+    if (service == null) {
+      throw StateError('El dispositivo no ofrece el servicio Meshtastic');
+    }
+    return service;
+  }
+
+  // Pide un MTU de 512, con un reintento. Con el MTU por defecto (23 bytes)
+  // las tramas de Meshtastic no caben en una escritura.
+  Future<void> _requestMtu(BluetoothDevice device) async {
+    for (var i = 1; i <= 2; i++) {
+      try {
+        await device.requestMtu(512);
+        return;
+      } on FlutterBluePlusException catch (e) {
+        debugPrint('MTU rechazado (intento $i): $e');
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
+    }
+    throw StateError('La placa no ha aceptado el MTU. Vuelve a conectar.');
+  }
+
+  // Espera a que el enlace esté cifrado leyendo fromRadio, que el firmware
+  // solo deja leer con cifrado: la lectura no termina hasta que el cifrado
+  // está listo. Antes de want_config la cola del nodo está vacía, así que no
+  // se pierde ningún paquete.
+  //
+  // Si el móvil estaba emparejado y la lectura falla, la placa ha perdido el
+  // emparejamiento (reflasheo, reset o lista llena) y el cifrado fallará
+  // siempre: se borra el del móvil para volver a emparejar con el PIN.
+  Future<void> _waitForEncryption(
+    BluetoothDevice device,
+    BluetoothCharacteristic fromRadio, {
+    required bool wasBonded,
+    required bool paired,
+  }) async {
+    try {
+      await fromRadio.read();
+    } on FlutterBluePlusException catch (e) {
+      debugPrint('Lectura cifrada fallida: $e');
+      if (!wasBonded && !paired) {
+        throw StateError(
+          'La placa no ha aceptado el emparejamiento. Comprueba el PIN y, '
+          'si no aparece, la configuración Bluetooth de la placa.',
+        );
+      }
+      if (!wasBonded) rethrow;
+      try {
+        await device.removeBond();
+        debugPrint('Emparejamiento borrado con ${device.remoteId}');
+      } catch (e) {
+        debugPrint('No se pudo borrar el emparejamiento: $e');
+      }
+      throw StateError(
+        'La placa no reconoce el emparejamiento guardado y se ha borrado. '
+        'Vuelve a conectar e introduce el PIN.',
+      );
+    }
+  }
+
   /// Envía bytes al nodo por `toRadio` usando escritura con respuesta.
   Future<void> writeToRadio(List<int> bytes) async {
     final c = _toRadio;
@@ -291,7 +430,30 @@ class MeshtasticBleService {
   }
 
   /// Desconecta del nodo actual. No hace nada si no hay ninguno.
-  Future<void> disconnect() async => _device?.disconnect();
+  Future<void> disconnect() async {
+    try {
+      await _device?.disconnect();
+    } catch (_) {
+      // Ya estaba desconectado.
+    }
+    await _releaseAll();
+  }
+
+  // Deja el Bluetooth de la app como recién abierta: desconecta cualquier
+  // placa que flutter_blue_plus siga teniendo abierta (también la de un
+  // intento fallido o la de una conexión anterior) y olvida la conexión. Es
+  // lo que hace la propia librería al reiniciar la app. No borra los
+  // emparejamientos: los guarda Android y tampoco se borran al cerrar la app.
+  Future<void> _releaseAll() async {
+    for (final device in List.of(FlutterBluePlus.connectedDevices)) {
+      try {
+        await device.disconnect();
+      } catch (_) {
+        // Ya estaba desconectado.
+      }
+    }
+    _clear();
+  }
 
   // Publica un estado de conexión hacia la interfaz (si el stream sigue abierto).
   void _emitConnectionState(BluetoothConnectionState state) {
