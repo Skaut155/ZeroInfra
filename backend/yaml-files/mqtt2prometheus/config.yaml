@@ -1,16 +1,23 @@
-# mqtt2prometheus configuration.
+# mqtt2prometheus configuration (node reports only; alert events go to
+# alerts-exporter, see ../alerts-exporter).
 #
 # Contract with the mesh nodes (gateway):
 #   Topic:   zeroinfra/nodes/<node_id>/metrics
-#   Payload: JSON, published every 5 minutes, values cover the last 5 minutes:
+#   Payload: JSON, published every 5 minutes, counters cover the last 5 minutes:
 #     {
-#       "messages_received": 12,
-#       "messages_sent": 7,
-#       "unique_users": 3,
+#       "messages_received": 4,
+#       "messages_sent": 2,
+#       "connected_nodes": 3,          # nodes this node can see / talk to
 #       "alerts_sent": 0,
 #       "alerts_received": 1,
-#       "gps": { "latitude": 41.3888, "longitude": 2.1130, "altitude": 95 }
+#       "messages_relayed": 7,         # packets routed for other nodes
+#       "tx_dropped": 0,               # packets dropped
+#       "channel_utilization": 4.57,   # % of radio channel in use
+#       "gps": { "latitude": 41.388812, "longitude": 2.113045 }
 #     }
+#   messages_relayed, tx_dropped, channel_utilization and gps may be missing
+#   (radio stats or position not available yet); those metrics are then simply
+#   not updated for that node.
 #
 # <node_id> becomes the `sensor` label of every metric.
 mqtt:
@@ -38,19 +45,34 @@ metrics:
     help: Messages sent by the node in the last 5 minutes
     type: gauge
 
-  - prom_name: zeroinfra_node_unique_users
-    mqtt_name: unique_users
-    help: Unique users connected to the node in the last 5 minutes
+  - prom_name: zeroinfra_node_connected_nodes
+    mqtt_name: connected_nodes
+    help: Mesh nodes this node could see and communicate with in the last 5 minutes
     type: gauge
 
   - prom_name: zeroinfra_node_alerts_sent
     mqtt_name: alerts_sent
-    help: Alerts (SOS) sent by the node in the last 5 minutes
+    help: Alerts (SOS) originated by the node in the last 5 minutes
     type: gauge
 
   - prom_name: zeroinfra_node_alerts_received
     mqtt_name: alerts_received
-    help: Alerts (SOS) received by the node in the last 5 minutes
+    help: Alerts (SOS) from other nodes received in the last 5 minutes
+    type: gauge
+
+  - prom_name: zeroinfra_node_messages_relayed
+    mqtt_name: messages_relayed
+    help: Packets relayed (routed) for other nodes in the last 5 minutes
+    type: gauge
+
+  - prom_name: zeroinfra_node_tx_dropped
+    mqtt_name: tx_dropped
+    help: Packets dropped by the node in the last 5 minutes
+    type: gauge
+
+  - prom_name: zeroinfra_node_channel_utilization_percent
+    mqtt_name: channel_utilization
+    help: Radio channel utilization in percent
     type: gauge
 
   - prom_name: zeroinfra_node_gps_latitude
@@ -61,9 +83,4 @@ metrics:
   - prom_name: zeroinfra_node_gps_longitude
     mqtt_name: gps.longitude
     help: Node GPS longitude in decimal degrees
-    type: gauge
-
-  - prom_name: zeroinfra_node_gps_altitude
-    mqtt_name: gps.altitude
-    help: Node GPS altitude in meters
     type: gauge

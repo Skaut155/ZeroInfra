@@ -2,6 +2,9 @@
 # /etc/zeroinfra/acl/acl.conf (see emqx.yaml). Rules are evaluated top-down;
 # the first match wins. Anything not explicitly allowed is denied, and denied
 # publishes are dropped silently (deny_action = ignore).
+#
+# EMQX reads this file when the authorization settings are applied, not when
+# it changes: after editing it, reload it (see README.md).
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -9,11 +12,15 @@ metadata:
   namespace: default
 data:
   acl.conf: |
-    %% Mesh gateways (and the simulator): may only publish node reports.
-    {allow, {username, "gateway"}, publish, ["zeroinfra/nodes/+/metrics"]}.
+    %% Mesh gateways (and the simulator): may only publish node reports
+    %% (every 5 min) and alert events (at the moment they happen).
+    {allow, {username, "gateway"}, publish, ["zeroinfra/nodes/+/metrics", "zeroinfra/nodes/+/alerts"]}.
 
     %% mqtt2prometheus: may only read node reports.
     {allow, {username, "mqtt2prometheus"}, subscribe, ["zeroinfra/nodes/+/metrics"]}.
+
+    %% alerts-exporter: may only read alert events.
+    {allow, {username, "alerts-exporter"}, subscribe, ["zeroinfra/nodes/+/alerts"]}.
 
     %% Everything else is denied.
     {deny, all}.

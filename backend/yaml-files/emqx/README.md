@@ -4,7 +4,8 @@
 |---|---|
 | `emqx.yaml` | The `EMQX` resource (managed by the emqx-operator): image, authentication, authorization and mounted files |
 | `acl.yaml` | ConfigMap `emqx-acl`: which user may publish/subscribe to which topics |
-| `create-secrets.sh` | Creates the MQTT users' passwords as Secrets (never in git) |
+| `create-secrets.sh` | Creates the MQTT users' passwords as Secrets (never in git); adds missing users, never changes existing passwords |
+| `reload-auth.sh` | Applies new users / ACL rules to the running EMQX without restarting it |
 | `outside-service.yaml` | NodePort 8085 exposing MQTT outside the cluster (public: `nattech.fib.upc.edu:40375`) |
 
 ## Authentication
@@ -14,8 +15,9 @@ passwords are refused.
 
 | User | Allowed | Used by |
 |---|---|---|
-| `gateway` | **publish** `zeroinfra/nodes/+/metrics` | Mesh gateways, `simulator/node_simulator.py` |
+| `gateway` | **publish** `zeroinfra/nodes/+/metrics` and `zeroinfra/nodes/+/alerts` | Mesh gateways (the app), `simulator/node_simulator.py` |
 | `mqtt2prometheus` | **subscribe** `zeroinfra/nodes/+/metrics` | mqtt2prometheus (secret `monitoring/mqtt-credentials`) |
+| `alerts-exporter` | **subscribe** `zeroinfra/nodes/+/alerts` | alerts-exporter (secret `monitoring/alerts-exporter-mqtt`) |
 
 Anything else is denied. Denied publishes are dropped silently; denied
 subscriptions get a "denied" SUBACK.
@@ -64,6 +66,14 @@ does not change it in EMQX. To change a password:
 2. Update the secret too, so it stays the source of truth (and, for
    mqtt2prometheus, `monitoring/mqtt-credentials`, then restart it).
 
-To add a user: add it to the secret's `users.csv`, add its rules to
-`acl.yaml`, apply both, and restart the EMQX pod (`kubectl delete pod emqx-core-0`)
-so EMQX imports the new user and re-reads the ACL file.
+To add a user:
+
+1. Add it to `USERS` in `create-secrets.sh` and run it (adds the user's
+   password to the secrets; existing passwords are kept).
+2. Add its rules to `acl.yaml` and `kubectl apply -f acl.yaml`.
+3. `./reload-auth.sh`: waits until the pod sees the new files (up to ~1 min),
+   creates the missing users in EMQX and re-reads the ACL. No restart, clients
+   stay connected.
+
+Only ACL changes? Steps 2 and 3. (Restarting the pod, `kubectl delete pod
+emqx-core-0`, also works but cuts every client off for ~20 s.)

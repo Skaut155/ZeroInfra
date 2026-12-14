@@ -1,7 +1,11 @@
-# Monitoring stack: EMQX -> mqtt2prometheus -> Prometheus -> Grafana
+# Monitoring stack: EMQX -> mqtt2prometheus (metrics) + alerts-exporter (alerts)
+#                  -> Prometheus -> Grafana
 #
 # Deploy / update everything with:
 #   kubectl apply -k .
+#
+# alerts-exporter needs the monitoring/alerts-exporter-mqtt secret, created
+# by emqx/create-secrets.sh.
 #
 # Not managed here (already installed separately):
 #   - EMQX (emqx-operator, see emqx/)           -> namespace default
@@ -16,6 +20,7 @@ resources:
   - namespace.yaml
   - mqtt2prometheus/deployment.yaml
   - mqtt2prometheus/service.yaml
+  - alerts-exporter/deployment.yaml
   - grafana/deployment.yaml
   - grafana/service.yaml
 
@@ -24,6 +29,10 @@ configMapGenerator:
     namespace: monitoring
     files:
       - mqtt2prometheus/config.yaml
+  - name: alerts-exporter-code
+    namespace: monitoring
+    files:
+      - alerts-exporter/alerts_exporter.py
   - name: grafana-datasources
     namespace: monitoring
     files:
