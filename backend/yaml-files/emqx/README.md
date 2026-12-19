@@ -1,5 +1,12 @@
 # EMQX (MQTT broker)
 
+Entry point of the backend: the app publishes here, and [mqtt2prometheus](../mqtt2prometheus/README.md) and [alerts-exporter](../alerts-exporter/README.md) read from it. EMQX 6.3.3, managed by the emqx-operator in namespace `default`. The topics are described in the [backend README](../../README.md#mqtt-contract).
+
+| Address | For |
+|---|---|
+| `nattech.fib.upc.edu:40375` | Clients on the internet (NodePort 8085) |
+| `emqx-listeners.default.svc.cluster.local:1883` | Services inside the cluster |
+
 | File | What it is |
 |---|---|
 | `emqx.yaml` | The `EMQX` resource (managed by the emqx-operator): image, authentication, authorization and mounted files |
@@ -11,11 +18,9 @@
 ## Authentication
 
 > **Currently DISABLED** (`enable: false` in `emqx.yaml`): any client can
-> connect without credentials and publish/subscribe to any topic. Clients that
-> still send a username/password are accepted too. The users, ACL and scripts
-> below are kept so it can be turned back on live: in `emqx.yaml` set both
-> `enable: true` and `no_match: deny`, `kubectl apply -f emqx.yaml`, then
-> `./reload-auth.sh`.
+> connect without credentials and publish or subscribe to any topic. Clients
+> that still send a username and password are accepted too. The users, ACL and
+> scripts are kept so it can be [turned back on](#enabling-authentication).
 
 When enabled, clients must log in with a username and password. Anonymous
 clients and wrong passwords are refused.
@@ -44,24 +49,47 @@ python node_simulator.py --username gateway --password '<password>'
 ## Deploying on a new cluster
 
 ```bash
-./create-secrets.sh          # 1. passwords (also creates monitoring/mqtt-credentials)
-kubectl apply -f acl.yaml    # 2. ACL
-kubectl apply -f emqx.yaml   # 3. broker
+# 1. Operator (the cluster runs version 3.0.0)
+kubectl apply --server-side=true \
+  -f https://github.com/emqx/emqx-operator/releases/latest/download/install.yaml
+
+# 2. Namespace used by some of the secrets, passwords and ACL
+kubectl apply -f ../namespace.yaml
+./create-secrets.sh
+kubectl apply -f acl.yaml
+
+# 3. Broker and public port
+kubectl apply -f emqx.yaml
 kubectl apply -f outside-service.yaml
 ```
 
-The secrets and the ACL must exist before `emqx.yaml`: EMQX reads both files
-when the authentication/authorization settings are applied.
+The secrets and the ACL must exist before `emqx.yaml`, because the pod mounts both.
 
-### Enabling auth on an EMQX that already runs without it
+## Changing the configuration
 
-The operator pushes the new settings to the *running* pod before it adds the
-new volumes, so EMQX rejects them (`failed_to_read_acl_file`, condition
-`ConfigApplied=False`). Apply in two steps:
+Edit `emqx.yaml` and run `kubectl apply -f emqx.yaml`. Settings under `config` are applied live; changes to `image` or `coreTemplate` restart the pod and disconnect every client for about 20 seconds.
 
-1. `emqx.yaml` without the `authentication` and `authorization` blocks (only the
-   `coreTemplate` volumes). The pod restarts with the files mounted.
-2. The full `emqx.yaml`. Settings are applied live, without a restart.
+**Deleting a setting from the file does not remove it from EMQX**, because the new configuration is merged with the running one. Set it explicitly to the value you want, such as `enable: false`.
+
+Check that it was accepted (`ConfigApplied` must be `True`):
+
+```bash
+kubectl get emqx emqx -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.message}{"\n"}{end}'
+```
+
+## Enabling authentication
+
+1. Run `./create-secrets.sh` to create the missing users. `alerts-exporter` was added after the production secrets were created, so it doesn't have a password there yet.
+2. `kubectl apply -f acl.yaml`
+3. In `emqx.yaml`, set both `enable` to `true` and `no_match` to `deny`, then `kubectl apply -f emqx.yaml`.
+4. `./reload-auth.sh`
+5. Restart the services so they read their passwords:
+   `kubectl -n monitoring rollout restart deploy/mqtt2prometheus deploy/alerts-exporter`
+6. Build the app with `--dart-define=MQTT_USER=gateway --dart-define=MQTT_PASSWORD=<password>`.
+
+Phones without the password stop reporting from step 3 on. Don't run `reload-auth.sh` while authentication is disabled: it turns the ACL on.
+
+If the pod doesn't have the secret and the ACL mounted (the `coreTemplate` volumes), apply those first on their own; otherwise EMQX rejects the settings with `failed_to_read_acl_file`.
 
 ## Users and passwords
 
@@ -84,3 +112,18 @@ To add a user:
 
 Only ACL changes? Steps 2 and 3. (Restarting the pod, `kubectl delete pod
 emqx-core-0`, also works but cuts every client off for ~20 s.)
+
+## Dashboard
+
+```bash
+kubectl port-forward svc/emqx-dashboard 18083    # http://localhost:18083
+kubectl exec -it emqx-core-0 -- emqx ctl admins passwd admin '<new password>'
+```
+
+## Checking it
+
+```bash
+mosquitto_sub -h nattech.fib.upc.edu -p 40375 -t 'zeroinfra/#' -v    # what the nodes send
+kubectl exec emqx-core-0 -- emqx ctl clients list                     # who is connected
+kubectl logs emqx-core-0
+```
