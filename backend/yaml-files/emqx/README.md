@@ -10,8 +10,15 @@
 
 ## Authentication
 
-Clients must log in with a username and password. Anonymous clients and wrong
-passwords are refused.
+> **Currently DISABLED** (`enable: false` in `emqx.yaml`): any client can
+> connect without credentials and publish/subscribe to any topic. Clients that
+> still send a username/password are accepted too. The users, ACL and scripts
+> below are kept so it can be turned back on live: in `emqx.yaml` set both
+> `enable: true` and `no_match: deny`, `kubectl apply -f emqx.yaml`, then
+> `./reload-auth.sh`.
+
+When enabled, clients must log in with a username and password. Anonymous
+clients and wrong passwords are refused.
 
 | User | Allowed | Used by |
 |---|---|---|

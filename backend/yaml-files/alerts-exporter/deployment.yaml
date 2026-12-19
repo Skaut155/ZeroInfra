@@ -58,17 +58,20 @@ spec:
               value: "1883"
             - name: MQTT_TOPIC
               value: zeroinfra/nodes/+/alerts
-            # Created by emqx/create-secrets.sh.
+            # Created by emqx/create-secrets.sh. Optional: while EMQX auth is
+            # disabled the exporter connects anonymously.
             - name: MQTT_USER
               valueFrom:
                 secretKeyRef:
                   name: alerts-exporter-mqtt
                   key: username
+                  optional: true
             - name: MQTT_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: alerts-exporter-mqtt
                   key: password
+                  optional: true
             - name: STATE_FILE
               value: /data/alerts.json
             # An alert never resolved is dropped as "expired" after this.

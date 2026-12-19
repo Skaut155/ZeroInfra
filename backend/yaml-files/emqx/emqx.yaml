@@ -10,15 +10,20 @@ spec:
       license:
         key: "evaluation"
 
-      # Every MQTT client must log in with a username/password stored in
-      # EMQX's built-in user database. The users are imported at startup from
-      # the emqx-mqtt-users secret (created by create-secrets.sh).
-      # NOTE: the import only ADDS users that don't exist yet. Changing a
-      # password in the secret does not update an existing user: change it in
-      # the EMQX dashboard (Access Control > Authentication > Users).
+      # MQTT authentication is DISABLED: any client can connect, anonymously
+      # or with any username/password, and publish/subscribe to any topic.
+      #
+      # The authenticator and the ACL source are kept but switched off
+      # (`enable: false`, `no_match: allow`): just deleting them would not
+      # remove them from the running EMQX, because config is merged.
+      #
+      # To turn auth back on (applied live, no restart): set both `enable` to
+      # true and `no_match` to deny, apply, then run reload-auth.sh so EMQX
+      # loads the current users and ACL (see README.md).
       authentication:
         - mechanism: password_based
           backend: built_in_database
+          enable: false
           user_id_type: username
           password_hash_algorithm:
             name: sha256
@@ -26,15 +31,16 @@ spec:
           bootstrap_type: plain
           bootstrap_file: /etc/zeroinfra/auth/users.csv
 
-      # Per-user topic permissions, from the emqx-acl configmap (acl.yaml).
       authorization:
-        no_match: deny
+        no_match: allow
         deny_action: ignore
         sources:
           - type: file
-            enable: true
+            enable: false
             path: /etc/zeroinfra/acl/acl.conf
 
+  # The users/ACL files stay mounted (unused while auth is disabled) so auth
+  # can be re-enabled without restarting the pod. Removing them restarts EMQX.
   coreTemplate:
     spec:
       extraVolumes:

@@ -4,8 +4,8 @@
 # Deploy / update everything with:
 #   kubectl apply -k .
 #
-# alerts-exporter needs the monitoring/alerts-exporter-mqtt secret, created
-# by emqx/create-secrets.sh.
+# MQTT credentials (secrets from emqx/create-secrets.sh) are optional while
+# EMQX authentication is disabled (see emqx/emqx.yaml).
 #
 # Not managed here (already installed separately):
 #   - EMQX (emqx-operator, see emqx/)           -> namespace default
