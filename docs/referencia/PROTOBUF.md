@@ -1,8 +1,9 @@
 # Definiciones Protobuf (Meshtastic)
 
 ## 1. Origen y Versión
-- **Versión del Firmware de referencia:** 2.7.26 (flasheado en las placas LilyGO T-Beam del equipo).
-- **Origen:** Repositorio oficial de Meshtastic (`meshtastic/protobufs`), sincronizado con el submódulo del firmware.
+- **Versión de referencia:** los `.proto` se tomaron cuando las placas llevaban Meshtastic 2.7.26. Las placas usan ahora el firmware del proyecto (Meshtastic 2.8.2 con los parches de `hardware/`), y la app funciona con él para los mensajes que utiliza. Si se actualiza el firmware, conviene copiar de nuevo los `.proto` de esa versión y regenerar el código.
+- **Origen:** Repositorio oficial de Meshtastic ([`meshtastic/protobufs`](https://github.com/meshtastic/protobufs)), sincronizado con el submódulo del firmware.
+- **Licencia:** GPL-3.0, la misma que el repositorio original. El código generado en `app/lib/generated/` deriva de estos ficheros.
 
 ---
 
@@ -48,7 +49,7 @@ export PATH="$PATH":"$HOME/.pub-cache/bin"
 ## 4. Versiones
 
 - El código de `app/lib/generated/` está generado con **`protoc_plugin` 25.1.0**.
-- Ese código exige **`package:protobuf` 6.1.0 o superior**. Por eso `app/pubspec.yaml` pasa de `protobuf: ^3.1.0` a `protobuf: ^6.1.0`: con la 3.1.0 el código generado no compila.
+- Ese código exige **`package:protobuf` 6.1.0 o superior**. Por eso `app/pubspec.yaml` usa `protobuf: ^6.1.0`.
 - Si se regenera con otra versión del plugin, hay que ajustar esa dependencia de `pubspec.yaml` a la versión de `protobuf` que pida el plugin.
 
 Para instalar exactamente esa versión del plugin:

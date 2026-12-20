@@ -1,4 +1,3 @@
-@"
 # Flutter / Dart
 .dart_tool/
 .flutter-plugins
@@ -10,8 +9,13 @@ build/
 .idea/
 *.iml
 
-# Android
-android/.gradle/
-android/local.properties
-android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java
-"@ | Out-File -Encoding utf8 .gitignore
+# Android / iOS generados
+**/android/.gradle/
+**/android/local.properties
+**/ios/Flutter/ephemeral/
+**/ios/Flutter/Generated.xcconfig
+**/ios/Flutter/flutter_export_environment.sh
+
+# Python y copias
+__pycache__/
+*.bak

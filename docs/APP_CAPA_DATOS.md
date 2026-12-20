@@ -1,8 +1,6 @@
 # Capa de datos de la app: guía para las vistas
 
-Esta guía explica cómo conectar las vistas de Flutter (chat, mapa, SOS) a la malla, real o simulada, usando los providers. Las vistas no necesitan tocar Bluetooth ni Protobuf. El detalle de cada pieza y el porqué de su diseño está en [`CAMBIOS_CAPA_DATOS.md`](CAMBIOS_CAPA_DATOS.md).
-
-> **Estado:** todo este código se ha escrito sin poder compilarlo ni probarlo con hardware. Además, `rama-SHIQI` no compila hasta fusionarla con `main`, porque `main.dart` y `test/widget_test.dart` importan `services/mesh_provider.dart`. Tras la fusión hay que pasar `flutter pub get`, `flutter analyze` y `flutter test` (ver [Limitaciones](#8-limitaciones-conocidas-y-pendiente)).
+Esta guía explica cómo conectar las vistas de Flutter (chat, mapa, SOS) a la malla, real o simulada, usando los providers. Las vistas no necesitan tocar Bluetooth ni Protobuf. El diseño de la capa de datos y el porqué de cada decisión están en la memoria del proyecto (apartado «App: integración con el nodo y capa de datos»).
 
 ---
 
@@ -42,37 +40,7 @@ Con ese flag, `createMeshRepository()` (en `app_providers.dart`) crea un `FakeMe
 
 Sin el flag se usa el Bluetooth real, que necesita un móvil Android físico (el emulador no tiene BLE).
 
-## 3. Convivencia con `MeshProvider`
-
-Tras la fusión con `main` hay dos fuentes de datos en la app, y las dos usan los mismos modelos (`MeshMessage`, `MeshNode`):
-
-- **`MeshProvider`** (`services/mesh_provider.dart`, de Carlos): simulado. Lo usa hoy el chat.
-- **`AppProviders`** (`providers/app_providers.dart`): la capa real (o la simulación de `FAKE_MESH`). Hoy solo la usa la pestaña Nodos.
-
-`main.dart` registra `AppProviders` por fuera del `ChangeNotifierProvider(MeshProvider)`, así que desde cualquier vista se pueden leer los dos. Para que el chat muestre datos reales, `MeshProvider` tiene que delegar en los providers (o el chat leerlos directamente). Correspondencia:
-
-| `MeshProvider` | Equivalente real |
-|---|---|
-| `nodes` | `NodesProvider.nodes` |
-| `connectedNodeId`, `connectedNode` | `NodesProvider.me?.id`, `NodesProvider.me` |
-| `messages` | `ChatProvider.messages` |
-| `getMessagesForChannel(null / 'broadcast')` | `ChatProvider.broadcastMessages(0)` (los SOS son difusiones por el canal 0) |
-| `getMessagesForChannel(nodeId)` | `ChatProvider.directMessages(nodeNum)` |
-| `sendMessage(text, recipientId:)` | `ChatProvider.sendText(text, toNode: nodeNum)` |
-| `simulateIncomingMessage` | Sin equivalente; con `FAKE_MESH=true` llega una difusión cada 20 s |
-| `triggerSos()`, `cancelSos()`, `isEmergencyActive` | `SosProvider.send()`, `cancel()`, `isActive` |
-| `isScanning`, `startScan()`, `stopScan()` | `ConnectionProvider.isScanning`, `startScan()`, `stopScan()` |
-| `connectToNode(nodeId)`, `disconnectNode()` | `ConnectionProvider.connect(DiscoveredDevice)`, `disconnect()` (se conecta a un dispositivo BLE del escaneo, no a un nodo de la malla) |
-
-Los providers reales trabajan con el número de nodo (`nodeNum`), y tu chat con el id en texto (`id`). Para pasar de uno a otro:
-
-```dart
-final nodes = context.read<NodesProvider>().nodes;
-final node = nodes.firstWhere((n) => n.id == _selectedTarget);
-await context.read<ChatProvider>().sendText(text, toNode: node.nodeNum);
-```
-
-## 4. Qué provider usa cada vista
+## 3. Qué provider usa cada vista
 
 Los providers se registran en `main.dart` mediante `AppProviders` y se crean al arrancar la app (`lazy: false`), así que no se pierden mensajes llegados antes de abrir una pestaña. En la vista basta con importar:
 
@@ -85,7 +53,7 @@ Regla general: `context.watch<X>()` dentro de `build` para leer estado y redibuj
 
 | Vista | Provider |
 |---|---|
-| Nodos (`views/nodes/nodes_view.dart`, ya conectada; sirve de ejemplo) | `ConnectionProvider` y `NodesProvider` |
+| Nodos (`views/nodes/nodes_view.dart`) | `ConnectionProvider` y `NodesProvider` |
 | Mapa | `NodesProvider` |
 | Chat | `ChatProvider` (y `NodesProvider` para elegir destinatario) |
 | SOS | `SosProvider` |
@@ -204,7 +172,7 @@ for (final alert in context.watch<SosProvider>().alerts)
   );
 ```
 
-## 5. Modelos (`app/lib/models/`)
+## 4. Modelos (`app/lib/models/`)
 
 `MeshMessage` y `MeshNode` son **tus modelos, ampliados**: se conservan tus campos, tipos, constructor y estados, y se añaden campos opcionales con valor por defecto. Tu `MeshProvider` y tu chat compilan sin cambios. Como tus campos no admiten null, la falta de dato se indica con flags (ver abajo).
 
@@ -290,7 +258,7 @@ Tus cuatro valores, con este significado en la capa real:
 
 Resultado del escaneo: `id` (Android: dirección MAC; iOS: UUID que asigna el sistema), `name` (anunciado o del sistema; «Nodo Meshtastic» si no hay) y `rssi` (dBm). Solo lo usa la vista Nodos.
 
-## 6. Chat: difusión y mensajes directos
+## 5. Chat: difusión y mensajes directos
 
 - **Difusión:** `sendText(texto, channel: n)` sin `toNode`. Llega a todos los nodos que tienen ese canal. Se lee con `broadcastMessages(n)`.
 - **Directo:** `sendText(texto, toNode: nodo.nodeNum)`. En Meshtastic un mensaje directo **no es un canal**: es un paquete con destino `toNode` (viaja por el canal 0 salvo que se indique otro). Se lee con `directMessages(nodo.nodeNum)`.
@@ -305,62 +273,20 @@ Conviene que los textos de ayuda de los iconos de estado reflejen esto (por ejem
 
 **Límite del texto:** 233 bytes en UTF-8 (no caracteres: una letra con tilde ocupa 2 bytes). Un texto vacío o más largo hace que `sendText` devuelva `false` con el motivo en `errorMessage`. Conviene limitar el campo de texto en la vista. El simulador no aplica este límite.
 
-## 7. SOS en formato EMG1
+## 6. SOS en formato EMG1
 
-Esta sección va dirigida también a Cristina (firmware) y Andrés (backend). El SOS viaja en EMG1, el formato del firmware de Cristina (`EmergencyWire.h`), que la app codifica con `core/emergency_codec.dart`. Todo lo que decide cómo se envía está en `app/lib/data/meshtastic/emergency_policy.dart`.
+El SOS viaja en EMG1, el formato del firmware. La app lo codifica en `app/lib/core/emergency_codec.dart`, y todo lo que decide cómo se envía (destino, saltos, prioridad, gravedad, texto) son las constantes de `EmergencyPolicy` en `app/lib/data/meshtastic/emergency_policy.dart`. El formato, los valores que usa la app y las reglas de recepción están en [`referencia/EMG1.md`](referencia/EMG1.md).
 
-### Cómo se envía (`EmergencyPolicy`)
+Lo que importa a las vistas:
 
-| Constante | Valor | Qué es |
-|---|---|---|
-| `portNum` | `PortNum.PRIVATE_APP` (256) | El puerto que reconoce el módulo de emergencias del firmware. |
-| `priority` | `MeshPacket_Priority.ALERT` (110) | Prioridad en el nodo emisor (el firmware la fija igualmente). |
-| `hopLimit` | 7 | TTL en saltos; 7 es el máximo del protocolo. |
-| `channel` | 0 | Canal primario. |
-| `severity` | 3 | Gravedad (1 a 3). |
-| `expiresUnix` | 0 | Sin caducidad: la hora de las placas puede no ser fiable. |
-| `text` | `SOS` | Texto tras las coordenadas. Corto, para que el paquete quepa junto con la firma. |
-
-- **SOS:** un EMG1 de tipo ALERT, en difusión y con `want_ack`, con `originNode` = nuestro nodo e `id` aleatorio distinto de 0. Va en difusión porque Meshtastic solo firma las difusiones, y el firmware solo da prioridad en cada salto a las alertas firmadas.
-- **Cancelación:** un EMG1 de tipo RESOLVED con el mismo `id` y `originNode`. El cliente recuerda el SOS activo (también tras reconectar con el mismo nodo). Sin un SOS activo, `cancelSos` lanza `StateError`.
-- Un solo paquete por SOS y otro por cancelación; los reintentos los hace el firmware.
-
-### La posición va en el texto (`EmergencyText`)
-
-EMG1 no tiene campos de posición, así que las coordenadas van al principio del texto, con 5 decimales:
-
-```text
-@41.38879,2.11296 SOS    alerta con posición
-SOS                      alerta sin GPS
-```
-
-### Recepción
-
-Por `PRIVATE_APP` la app acepta:
-
-- **ALERT:** solo si `originNode` coincide con el nodo que envía el paquete. Marca el nodo con `isEmergency`, toma la posición del texto y la publica en `alerts`.
-- **RESOLVED:** con la misma regla de origen. Quita la marca y la alerta pasa a `status = resolved`.
-- **REPLAY:** una alerta guardada que reenvía otro nodo; se acepta, pero nunca cuenta como verificada.
-
-Además:
-
-- Una alerta (origen + id) se procesa una sola vez, aunque llegue por varios caminos.
-- Se ignoran las alertas caducadas, RECEIPT y FETCH (los gestiona el firmware), y todo lo que no es un EMG1 válido.
-- `isVerified` sale de `MeshPacket.xeddsa_signed`: el firmware verificó la firma del emisor. Una alerta sin firma verificada puede ser una suplantación.
+- `SosProvider.send()` envía un único ALERT con la posición propia si la hay, y `cancel()` envía el RESOLVED de ese mismo SOS. Los dos devuelven false si fallan (por ejemplo, `cancel()` sin un SOS activo) y dejan el motivo en `errorMessage`. El SOS activo se recuerda al reconectar con el mismo nodo.
+- Cada alerta recibida marca el nodo con `isEmergency` y aparece en `alerts`. Al cancelarla, la marca desaparece y la alerta sale de `alerts`.
+- `isVerified` indica si el firmware verificó la firma del emisor. Una alerta sin verificar puede ser una suplantación, y la interfaz debería indicarlo.
 - En el chat cada SOS aparece como mensaje con `isSos` y un texto legible, con «no verificada» si no lo está.
 
-### Para el firmware (Cristina)
+## 7. Envío al backend (`BackendProvider`)
 
-- Las constantes de `EmergencyPolicy` son lo único que hay que tocar para cambiar prioridad, TTL, gravedad o texto.
-- Hay que medir en la placa cuánto texto cabe con la firma; con coordenadas y «SOS», el EMG1 ocupa unos 40 bytes.
-
-### Para el backend (Andrés)
-
-El SOS llega por el **puerto 256 (`PRIVATE_APP`)** con la cabecera EMG1 de 20 bytes. Si el backend solo procesa mensajes de texto, no verá los SOS.
-
-## 8. Envío al backend (`BackendProvider`)
-
-La app publica en el broker MQTT del backend las métricas del nodo cada 5 minutos y cada alerta al momento. Los detalles están en la sección 5 de [`CAMBIOS_CAPA_DATOS.md`](CAMBIOS_CAPA_DATOS.md). Para la interfaz, `BackendProvider` expone:
+La app publica en el broker MQTT del backend las métricas del nodo cada 5 minutos y cada alerta al momento. Qué publica, cuándo y las opciones de compilación (`--dart-define`) están en [`referencia/MQTT.md`](referencia/MQTT.md). Para la interfaz, `BackendProvider` expone:
 
 | Getter | Tipo | Qué es |
 |---|---|---|
@@ -378,22 +304,17 @@ Text(!backend.isEnabled
         : 'Sin internet · ${backend.pending} pendientes');
 ```
 
-Para compilar con las credenciales del broker:
+## 8. Posición del GPS del móvil
 
-```bash
-flutter run --dart-define=MQTT_USER=… --dart-define=MQTT_PASSWORD=…
-```
+`MeshtasticClient` lee el GPS del móvil al conectar y cada 5 minutos, lo envía a la placa y lo usa como posición del nodo propio mientras tenga menos de 11 minutos. Las vistas no tienen que hacer nada: `NodesProvider.me` y `SosProvider` ya devuelven esa posición. Para que la placa la emita a la malla tiene que estar configurada como se explica en [`SETUP.md`](SETUP.md#3-configurar-las-placas).
 
-## 9. Limitaciones conocidas y pendiente
+## 9. Limitaciones conocidas
 
 - **SOS:** si se cierra la app con un SOS activo, se pierde su id y ya no se puede cancelar desde la app. No se piden las alertas guardadas en el nodo (FETCH).
-- **Sin persistencia:** el historial del chat y la lista de nodos viven en memoria; se pierden al cerrar la app. Al volver a conectar, la lista de nodos se sustituye por la que envía el nodo.
-- **Sin reconexión automática:** si se pierde el enlace, el usuario tiene que volver a vincular desde la pestaña Nodos. Los mensajes que estaban en `transmitted` se quedan en ese estado.
+- **Sin persistencia:** el historial del chat y la lista de nodos viven en memoria. Al volver a conectar, la lista de nodos se sustituye por la que envía el nodo.
+- **Sin reconexión automática:** si se pierde el enlace, hay que volver a vincular desde la pestaña Nodos. Los mensajes que estaban en `transmitted` se quedan en ese estado.
 - **`isGateway`** sin implementar (siempre `false`).
-- El estado **«en espera»** de los nodos está sin definir.
-- **Emparejamiento (PIN):** lo gestiona el sistema operativo; no se ha probado aún con la placa.
-- **iOS** sin probar.
-- Todo este código se ha escrito **sin poder compilarlo ni probarlo con hardware**.
+- **iOS** sin probar con la placa.
 
 ## 10. Tests
 
@@ -407,7 +328,8 @@ flutter test
 | `test/data/meshtastic_client_test.dart` | `MeshtasticClient` contra un transporte de mentira: descarga de configuración (nodos, posición, batería, canales, canal deshabilitado oculto); fallo por `TimeoutException` si el nodo no completa la configuración; recepción de un texto (estado `ack`); `sendText` (paquete con `want_ack`, `hop_limit` del nodo, id casado con el acuse, estados `queued` → `transmitted` → `ack`); error de routing → `failed`; SOS en EMG1 (ALERT con posición, RESOLVED con el mismo id, SOS activo tras reconectar); alertas recibidas (ALERT, RESOLVED, origen falso, repetidas, caducadas, datos que no son EMG1, sin firma y REPLAY); envío sin conexión (`StateError`); pérdida del enlace. |
 | `test/data/backend_reporter_test.dart` | `BackendReporter` con un repositorio y un publicador falsos: JSON de métricas según el contrato, alertas al momento, `LocalStats` como diferencia entre ventanas (y reinicio de la placa), cola sin broker con orden y descarte del más antiguo. |
 | `test/data/emergency_policy_test.dart` | `EmergencyText`: posición en el texto (escribir y leer, fuera de rango), tamaño dentro de EMG1 y texto legible para el chat. |
+| `test/data/phone_location_test.dart` | Filtro del GPS del móvil: precisión, antigüedad, 0,0 y coordenadas imposibles. El grupo «posición del móvil» de `meshtastic_client_test.dart` cubre el envío a la placa, su prioridad y la lectura puntual del SOS. |
 | `test/emergency_codec_test.dart` | Códec EMG1 de Carlos con los vectores del firmware. |
 | `test/widget_test.dart` | La app arranca con `FakeMeshRepository` y muestra las cuatro pestañas. |
 
-Los tests no usan Bluetooth ni necesitan placa.
+Son 44 tests y no usan Bluetooth ni necesitan placa.
