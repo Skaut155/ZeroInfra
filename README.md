@@ -45,7 +45,7 @@ flutter test        # 44 tests, sin placa ni red
 
 ## Estado
 
-Prototipo funcional probado con placas T-Beam y móviles Android. No está pensado para emergencias reales: la seguridad se basa en el cifrado por canal de Meshtastic, la autenticación del broker MQTT está desactivada y no se ha probado en una malla grande. Las limitaciones completas y el trabajo futuro están en la memoria.
+Prototipo funcional probado con placas T-Beam y móviles Android. No está pensado para emergencias reales: la seguridad se basa en el cifrado por canal de Meshtastic, la autenticación del broker MQTT está desactivada y no se ha probado en una malla grande. Además, los mapas sin conexión se descargan del servidor público de OpenStreetMap, cuyas [condiciones de uso](https://operations.osmfoundation.org/policies/tiles/) no permiten descargar zonas por adelantado; para un uso real habría que usar un proveedor que lo admita o mapas preparados de antemano. Las limitaciones completas y el trabajo futuro están en la memoria.
 
 ## Licencia
 
