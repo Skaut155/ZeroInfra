@@ -34,8 +34,8 @@ import paho.mqtt.client as mqtt
 BROKER_HOST = "nattech.fib.upc.edu"
 BROKER_PORT = 40375
 # MQTT credentials. Leave USERNAME empty ("") to connect anonymously.
-USERNAME = "gateway"
-PASSWORD = "EM05bOgEvc4sPDVSt6gMH0Hq"
+USERNAME = ""
+PASSWORD = ""
 
 NODE_ID = "sim-01"
 # Where the alert happens. Set both to None to send the alert without a
