@@ -41,6 +41,7 @@ flutter test        # 44 tests, sin placa ni red
 | [`docs/referencia/MQTT.md`](docs/referencia/MQTT.md) | Qué publica la app en el backend, cuándo y cómo configurarlo. |
 | [`docs/referencia/PROTOBUF.md`](docs/referencia/PROTOBUF.md) | Origen de los `.proto` y cómo regenerar el código. |
 | [`backend/README.md`](backend/README.md) | Despliegue, contrato MQTT y operación del backend. |
+| [`docs/BACKEND.md`](docs/BACKEND.md) | Máquinas, acceso al clúster, cortafuegos y credenciales del backend. |
 | `hardware/*.md` | Flasheo de las placas, parches del firmware y herramienta CLI de pruebas. |
 
 ## Estado

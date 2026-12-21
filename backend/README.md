@@ -54,7 +54,7 @@ ssh -N -L 6443:127.0.0.1:6443 -p 40379 alumne@nattech.fib.upc.edu
 kubectl get nodes
 ```
 
-[kubernetes.md](kubernetes.md) describes the same access through the VPN, and Freelens.
+More about the machines, access, the firewall and where the credentials are: [`docs/BACKEND.md`](../docs/BACKEND.md).
 
 ## Deploying changes
 
@@ -70,7 +70,7 @@ EMQX is **not** included in `apply -k`: see [its README](yaml-files/emqx/README.
 
 ## Installing from scratch
 
-1. Install k3s with `service-node-port-range` set to `8080-8089` (the only ports open to the outside), and apply the [firewall](firewall.md).
+1. Install k3s with `service-node-port-range` set to `8080-8089` (the only ports open to the outside).
 2. Install [Prometheus](#prometheus).
 3. Create the namespace: `kubectl apply -f yaml-files/namespace.yaml`.
 4. Install [EMQX](yaml-files/emqx/README.md#deploying-on-a-new-cluster).
@@ -117,7 +117,7 @@ An alert takes about 30-60 seconds to appear in Grafana, 90 at most: up to 60 s 
 |---|---|
 | Nothing new in Grafana | `mosquitto_sub` as above. If messages arrive, check `kubectl -n monitoring get pods` and the Prometheus targets (`/targets` in its UI) |
 | Metrics arrive but alerts don't, or the other way round | The logs of the service in charge: `kubectl -n monitoring logs deploy/alerts-exporter` or `deploy/mqtt2prometheus` |
-| Many pods failing and no DNS after a reboot | The firewall is blocking pod traffic: see [firewall.md](firewall.md) |
+| Many pods failing and no DNS after a reboot | The firewall is blocking pod traffic: see [the firewall section](../docs/BACKEND.md#cortafuegos) |
 | `kubectl`: connection refused on 127.0.0.1:6443 | The SSH tunnel is closed |
 
 ## Known limitations
